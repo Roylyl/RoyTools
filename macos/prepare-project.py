@@ -48,22 +48,7 @@ def prepare_project(ios):
     info.write_bytes(plistlib.dumps(values, sort_keys=False))
 
 
-def prepare_settings(app, proxy_enabled):
-    settings = app / "Features/Settings/SettingsView.swift"
-    text = replace(settings.read_text(), "    let vpn: VPNController\n", "")
-    text = substitute(text, r'                Section\("后台运行"\).*?(?=                Section\("应用信息"\))', "")
-    text = replace(text, "AboutRoyToolsView(vpn: vpn)", "AboutRoyToolsView()")
-    settings.write_text(text)
-
-    about = app / "Features/Settings/AboutRoyToolsView.swift"
-    text = replace(about.read_text(), "    let vpn: VPNController\n", "")
-    core_label = '                LabeledContent("代理核心", value: "Mihomo")\n' if proxy_enabled else ""
-    text = substitute(text, r'                LabeledContent\("代理核心".*?                }\n', core_label)
-    if not proxy_enabled:
-        text = replace(text, "RoyToolsDiagnosticLog.Module.allCases", "RoyToolsDiagnosticLog.Module.allCases.filter { $0 != .proxy }")
-        text = replace(text, "清空音乐、代理和应用日志。", "清空音乐和应用日志。")
-    about.write_text(text)
-
+def prepare_updates(app):
     updates = app / "Features/Settings/SettingsSupportViews.swift"
     text = updates.read_text()
     for old, new in (
@@ -94,6 +79,12 @@ def prepare_diagnostics(ios):
 
 
 def prepare_playback(app):
+    player = app / "Features/Music/MusicPlayer.swift"
+    text = replace(player.read_text(), "    private func setOrder(_ next: PlaybackOrder) {\n",
+                   "    func toggleNotchShuffle() { setOrder(order == .shuffle ? .repeatAll : .shuffle) }\n"
+                   "    func toggleNotchRepeat() { setOrder(order == .repeatOne ? .repeatAll : .repeatOne) }\n\n"
+                   "    private func setOrder(_ next: PlaybackOrder) {\n")
+    player.write_text(text)
     file = app / "Features/Music/MusicWidgetPlayback.swift"
     text = file.read_text()
     text = substitute(text, r"        let vpn = VPNController\.shared\n.*?(?=        try Task\.checkCancellation\(\))", "")
@@ -116,7 +107,7 @@ def prepare_playback(app):
         "        publish(makeSnapshot())",
     )
     text = replace(text, "        RoyToolsWidgetData.saveMusic(snapshot)\n", "", count=2)
-    text = replace(text, "        guard let bytes, let image = MusicCover.thumbnail(bytes, pixels: 108) else {", "        guard let bytes else {")
+    text = replace(text, "        guard let bytes, let image = MusicCover.thumbnail(bytes, pixels: 108) else {", "        guard bytes != nil else {")
     text = replace(text, "        var snapshot = makeSnapshot()\n        snapshot.artwork = image.jpegData(compressionQuality: 0.8)\n", "")
     file.write_text(text)
 
@@ -125,10 +116,12 @@ def prepare_mac_music_navigation(app):
     file = app / "Features/Music/MusicView.swift"
     text = replace(file.read_text(), "struct MusicView: View {\n    let catalog: MusicCatalogStore\n    let player: MusicPlayer\n",
                    "struct MusicView: View {\n    let catalog: MusicCatalogStore\n    let player: MusicPlayer\n"
-                   "    let macFavoritesRequest: Int\n    @State private var macShowsFavorites = false\n")
+                   "    @Binding var macFavoritesRequest: Int\n    @State private var macShowsFavorites = false\n")
     text = replace(text, '                .navigationTitle("音乐")\n', '''                .navigationTitle("音乐")
                 .onChange(of: macFavoritesRequest, initial: true) { _, request in
-                    if request > 0 { macShowsFavorites = true }
+                    guard request > 0 else { return }
+                    macShowsFavorites = true
+                    macFavoritesRequest = 0
                 }
                 .navigationDestination(isPresented: $macShowsFavorites) {
                     if let current = catalog.catalog {
@@ -178,14 +171,48 @@ def prepare_proxy(ios, app):
     text = replace(text, "    static let shared = VPNController()\n",
                    "    static let shared = VPNController()\n"
                    "    @ObservationIgnored private let macProxy = MacProxyService()\n"
+                   "    private(set) var macProxyTransport = MacProxyTransport.saved\n"
                    "    var macProxyRecoveryPending: Bool { !isEnabled && macProxy.hasRecovery }\n\n"
+                   "    var macProxyAwaitingApproval: Bool { macProxy.authorization.isWaiting }\n"
+                   "    var macProxyServiceAuthorized: Bool { macProxy.authorization.isAuthorized }\n"
+                   "    var macProxyPermissionPrompt: Bool { macProxy.authorization.showsPrompt }\n\n"
+                   "    func requestMacProxyPermission() async {\n"
+                   "        await perform(\"授权后台服务\") { try await macProxy.authorization.authorize() }\n"
+                   "    }\n\n"
+                   "    func openMacProxyPermissions(alwaysOpen: Bool = false) {\n"
+                   "        do {\n"
+                   "            try macProxy.authorization.openSettings(alwaysOpen: alwaysOpen)\n"
+                   "            errorMessage = nil\n"
+                   "        } catch {\n"
+                   "            errorMessage = Self.describeVPNError(error)\n"
+                   "        }\n"
+                   "    }\n\n"
+                   "    func dismissMacProxyPrompt() { macProxy.authorization.dismissPrompt() }\n"
+                   "    func cancelMacProxyApproval() { macProxy.authorization.cancel() }\n\n"
+                   "    func selectMacProxyTransport(_ transport: MacProxyTransport) {\n"
+                   "        guard !isEnabled, !isTransitioning, !busy else { return }\n"
+                   "        macProxyTransport = transport\n"
+                   "        UserDefaults.standard.set(transport.rawValue, forKey: MacProxyTransport.preference)\n"
+                   "    }\n\n"
                    "    func restoreMacProxySettings() async {\n"
                    "        await perform(\"恢复系统代理\") { try await macProxy.restore() }\n"
                    "    }\n")
     text = replace(text, "    @ObservationIgnored private var manager: NETunnelProviderManager?\n", "")
     text = replace(text, "    @ObservationIgnored private var events: Task<Void, Never>?\n", "")
     text = substitute(text, r"(?<=snapshot = await rules.current\(\)\n)        do \{\n.*?        observeStatus\(\)\n",
-                      "        status = .disconnected\n        restored = true\n")
+                      """        status = .disconnected
+        restored = true
+        macProxy.onUnexpectedExit = { [weak self] in
+            guard let self, self.status == .connected else { return }
+            self.proxyConfigurationRevision &+= 1
+            self.status = .disconnected
+            self.refreshStatus()
+            self.errorMessage = "本机代理核心已退出，代理已断开。"
+            RoyToolsDiagnosticLog.record(.proxy, "本机代理意外退出", level: .error, outcome: .failed)
+            self.publishWidgetState()
+        }
+        await macProxy.refreshRecoveryState()
+""")
     text = swift_method(text, "enabledManager", "")
     text = swift_method(text, "observeStatus", "")
     text = replace(text, "        let next = manager?.connection.status ?? .invalid\n", "        let next = status\n")
@@ -193,17 +220,25 @@ def prepare_proxy(ios, app):
     text = replace(text, "            if profile?.id == saved.id {\n",
                    "            if profile?.id == saved.id {\n"
                    "                if isRunning { try await stopTunnel() }\n")
-    text = swift_method(text, "setPower", """    private func setPower(_ on: Bool, mayRegisterVPN: Bool) async throws {
+    text = swift_method(text, "setPower", """    func startMacProxyAtLogin() async {
+        await restoreIfNeeded()
+        guard !isEnabled, !isTransitioning else { return }
+        await perform("登录时启动代理") { try await setPower(true, mayRegisterVPN: false) }
+    }
+
+    private func setPower(_ on: Bool, mayRegisterVPN: Bool) async throws {
         guard on else { try await stopTunnel(); return }
         guard let profile else { throw VPNError.missingProfile }
         let config = try configuration(profile: profile, mode: mode, group: selectedGroup, node: selectedNode)
         status = .connecting
-        if mode == .music {
-            startingMusicDomains = config.musicDomains
-            MusicNetwork.shared.expectProxy(domains: config.musicDomains)
-        }
         do {
-            let reply = try await macProxy.start(config)
+            try await macProxy.prepareForStart(allowUserInteraction: mayRegisterVPN)
+            if mode == .music {
+                startingMusicDomains = config.musicDomains
+                MusicNetwork.shared.expectProxy(domains: config.musicDomains)
+            }
+            let reply = try await macProxy.start(config, transport: macProxyTransport)
+            guard macProxy.isRunning else { throw VPNError.sessionUnavailable }
             try? RoyToolsTunnelStorage.saveApplied(config)
             status = .connected
             accept(reply, fallbackMode: config.mode)
@@ -244,8 +279,8 @@ def prepare_proxy(ios, app):
         return try await macProxy.request("latencies", payload: message, timeout: timeout)
     }
 """)
-    controller.write_text(text.replace("VPN连接", "代理连接").replace("开启VPN", "开启系统代理")
-                               .replace("关闭VPN", "关闭系统代理").replace("VPN扩展", "本机代理"))
+    controller.write_text(text.replace("VPN连接", "代理连接").replace("开启VPN", "开启代理")
+                               .replace("关闭VPN", "关闭代理").replace("VPN扩展", "本机代理"))
 
     configuration = ios / "SharedTunnel/RoyToolsTunnelConfiguration.swift"
     text = substitute(configuration.read_text(), r"(?m)^    private static func sharedVPNDirectory\(\)[^\n]*\n.*?^    }\n",
@@ -255,21 +290,88 @@ def prepare_proxy(ios, app):
     configuration.write_text(text)
 
     view = app / "Features/Proxy/ProxyView.swift"
-    text = view.read_text().replace("VPN开关", "系统代理").replace("开启VPN", "开启系统代理")
+    text = view.read_text().replace("VPN开关", "代理开关").replace("开启VPN", "开启代理")
     text = text.replace("进入隧道的流量", "交给RoyTools的流量").replace("请让iPhone连接Wi-Fi。", "请确认Mac已连接Wi-Fi。")
     text = text.replace("请在iPhone上开启个人热点，并让另一台设备连入。",
                         "使用Mac的互联网共享时，请先让另一台设备连入。")
     text = text.replace("个人热点地址", "互联网共享地址").replace("Wi-Fi或热点", "Wi-Fi或共享网络")
+    text = replace(text, '''                    VStack(alignment: .leading, spacing: 3) {
+                        Text("代理开关")
+                        Text(vpn.statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+                .disabled(!vpn.canToggle)''', '''                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("代理开关")
+                            if !vpn.isTransitioning {
+                                Text(vpn.statusText)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        if vpn.isTransitioning {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .accessibilityLabel("代理开关")
+                .accessibilityValue(Text(vpn.macProxyAwaitingApproval && vpn.isTransitioning
+                                         ? "等待后台服务授权" : vpn.statusText))
+                .disabled(!vpn.canToggle)''')
     text = replace(text, "                trafficRates\n", """
+                Picker("接管方式", selection: Binding(
+                    get: { vpn.macProxyTransport },
+                    set: { vpn.selectMacProxyTransport($0) }
+                )) {
+                    Text("系统代理").tag(MacProxyTransport.system)
+                    Text("TUN模式").tag(MacProxyTransport.tun)
+                }
+                .pickerStyle(.segmented)
+                .disabled(vpn.isEnabled || vpn.isTransitioning || vpn.busy)
+                Button {
+                    if vpn.macProxyServiceAuthorized || vpn.macProxyAwaitingApproval {
+                        vpn.openMacProxyPermissions(alwaysOpen: true)
+                    } else {
+                        Task { await vpn.requestMacProxyPermission() }
+                    }
+                } label: {
+                    Label(vpn.macProxyAwaitingApproval ? "等待后台服务授权" : (vpn.macProxyServiceAuthorized ? "后台服务已获准" : "后台服务授权"),
+                          systemImage: vpn.macProxyServiceAuthorized ? "checkmark.circle" : "gearshape")
+                }
+                .disabled(vpn.busy && !vpn.macProxyAwaitingApproval)
+                if vpn.macProxyAwaitingApproval {
+                    Button("取消", role: .cancel, action: vpn.cancelMacProxyApproval)
+                }
                 if vpn.macProxyRecoveryPending {
                     Button("恢复系统代理") { Task { await vpn.restoreMacProxySettings() } }
                         .disabled(vpn.busy)
                 }
                 trafficRates
 """)
+    text = replace(text, '''                if vpn.isTransitioning || (vpn.busy && !vpn.checkingRules) {
+                    ProgressView(vpn.isTransitioning ? vpn.statusText : "正在处理…")
+                }
+''', "")
+    text = replace(text, '        .navigationTitle("代理")\n', """        .navigationTitle("代理")
+        .alert("允许RoyTools在后台运行？", isPresented: Binding(
+            get: { vpn.macProxyPermissionPrompt },
+            set: { if !$0 { vpn.dismissMacProxyPrompt() } }
+        )) {
+            Button("取消", role: .cancel, action: vpn.cancelMacProxyApproval)
+            Button("打开系统设置") { vpn.openMacProxyPermissions() }
+        } message: {
+            Text("请在“登录项与扩展”中允许RoyTools后台运行。批准后，RoyTools会继续当前操作。")
+        }
+""")
     view.write_text(text)
     nodes = app / "Features/Proxy/ProxyNodesView.swift"
-    nodes.write_text(nodes.read_text().replace("连接VPN后", "开启系统代理后"))
+    nodes.write_text(nodes.read_text().replace("连接VPN后", "开启代理后"))
 
 
 def main():
@@ -278,7 +380,7 @@ def main():
     sources = Path(__file__).resolve().parent / "Sources"
     app = ios / "RoyTools"
     prepare_project(ios)
-    prepare_settings(app, proxy_enabled)
+    prepare_updates(app)
     prepare_diagnostics(ios)
     prepare_playback(app)
     prepare_mac_music_navigation(app)
@@ -286,6 +388,8 @@ def main():
         prepare_proxy(ios, app)
     shutil.copyfile(sources / "RoyToolsApp.swift", app / "RoyToolsApp.swift")
     shutil.copytree(sources, app / "MacPlatform", ignore=shutil.ignore_patterns("RoyToolsApp.swift"))
+    for name in ("RoyToolsNotchPreferences.swift", "NotchPermissions.swift"):
+        shutil.copyfile(sources.parent / "Notch" / name, app / "MacPlatform" / name)
 
 
 if __name__ == "__main__":

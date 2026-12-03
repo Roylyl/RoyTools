@@ -938,11 +938,7 @@ struct MusicTrackShareLink: View {
     var title: LocalizedStringKey = "分享歌曲"
 
     var body: some View {
-        ShareLink(
-            item: MusicCatalogStore.shared.sharePages.url(for: track.id),
-            subject: Text(verbatim: "\(track.title)－\(track.artist)"),
-            message: Text(verbatim: "\(track.artist)｜\(track.album)｜Roylyl Music")
-        ) {
+        ShareLink(item: MusicCatalogStore.shared.sharePages.url(for: track.id)) {
             Label(title, systemImage: "square.and.arrow.up")
         }
     }
@@ -1060,6 +1056,7 @@ struct MusicCover: View {
         return cache
     }()
     private static var cacheRevision = 0
+    private static var artworkTransfers: [ArtworkTransfer: ArtworkDownload] = [:]
 
     static func clearMemoryCache() {
         cacheRevision += 1
@@ -1070,6 +1067,16 @@ struct MusicCover: View {
         let url: URL?
         let generation: Int
         let pixels: Int
+    }
+
+    private struct ArtworkTransfer: Hashable {
+        let url: URL
+        let routeGeneration: Int
+    }
+
+    private struct ArtworkDownload {
+        let task: Task<Data, Error>
+        var readers: Set<UUID> = []
     }
 
     var body: some View {
@@ -1109,11 +1116,9 @@ struct MusicCover: View {
         }
         let revision = Self.cacheRevision
         image = nil
-        let request = URLRequest(url: url, timeoutInterval: 20)
-        guard let data = try? await network.data(for: request, limit: MusicCache.artworkLimit),
+        guard let data = try? await Self.downloadArtwork(for: url),
               !Task.isCancelled, let loaded = Self.thumbnail(data, pixels: pixels) else { return }
         if revision == Self.cacheRevision {
-            MusicCache.save(data, for: url, kind: .artwork)
             Self.remember(loaded, for: key)
         }
         image = loaded
@@ -1122,6 +1127,49 @@ struct MusicCover: View {
     private static func remember(_ image: UIImage, for key: NSString) {
         let bytes = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
         cachedImages.setObject(image, forKey: key, cost: bytes)
+    }
+
+    static func artworkData(for url: URL) async throws -> Data {
+        if let cached = MusicCache.cachedData(for: url, kind: .artwork) { return cached }
+        return try await downloadArtwork(for: url)
+    }
+
+    private static func downloadArtwork(for url: URL) async throws -> Data {
+        try Task.checkCancellation()
+        let network = MusicNetwork.shared
+        let transfer = ArtworkTransfer(url: url, routeGeneration: network.generation)
+        let request: Task<Data, Error>
+        if let active = artworkTransfers[transfer] {
+            request = active.task
+        } else {
+            let revision = cacheRevision
+            request = Task {
+                try Task.checkCancellation()
+                guard network.generation == transfer.routeGeneration else { throw CancellationError() }
+                let data = try await network.data(for: URLRequest(url: url, timeoutInterval: 20),
+                                                  limit: MusicCache.artworkLimit)
+                try Task.checkCancellation()
+                if revision == cacheRevision { MusicCache.save(data, for: url, kind: .artwork) }
+                return data
+            }
+            artworkTransfers[transfer] = ArtworkDownload(task: request)
+        }
+        let reader = UUID()
+        artworkTransfers[transfer]?.readers.insert(reader)
+        defer { releaseArtworkTransfer(transfer, reader: reader) }
+        return try await withTaskCancellationHandler {
+            let data = try await request.value
+            try Task.checkCancellation()
+            return data
+        } onCancel: {
+            Task { @MainActor in releaseArtworkTransfer(transfer, reader: reader) }
+        }
+    }
+
+    private static func releaseArtworkTransfer(_ transfer: ArtworkTransfer, reader: UUID) {
+        guard artworkTransfers[transfer]?.readers.remove(reader) != nil,
+              artworkTransfers[transfer]?.readers.isEmpty == true else { return }
+        artworkTransfers.removeValue(forKey: transfer)?.task.cancel()
     }
 
     static func thumbnail(_ data: Data, pixels: Int) -> UIImage? {

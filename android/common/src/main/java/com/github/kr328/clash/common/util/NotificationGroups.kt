@@ -12,6 +12,8 @@ import com.github.kr328.clash.common.log.Log
 /** Explicit notification groups keep wireless replies separate from ongoing services. */
 object NotificationGroups {
     const val WIRELESS = "com.roylyl.tools.notifications.WIRELESS"
+    const val PROXY_STATUS_CHANNEL = "proxy_connection_status"
+    const val LEGACY_PROXY_STATUS_CHANNEL = "clash_status_channel"
     const val RUNTIME = "com.roylyl.tools.notifications.RUNTIME"
     private const val WIRELESS_SUMMARY_ID = 0x52540001
     private const val RUNTIME_SUMMARY_ID = 0x52540002
@@ -56,13 +58,17 @@ object NotificationGroups {
             manager.cancel(summaryId)
             return
         }
-        val first = children.first().notification
+        val proxy = children.firstOrNull {
+            it.notification.channelId == PROXY_STATUS_CHANNEL || it.notification.channelId == LEGACY_PROXY_STATUS_CHANNEL
+        }?.notification
+        val first = proxy ?: children.first().notification
         val title = if (group == WIRELESS) "无线调试" else "RoyTools运行服务"
         val lines = children.mapNotNull { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) }
         val style = Notification.InboxStyle().setBigContentTitle(title)
         lines.forEach { style.addLine(it) }
         val summary = Notification.Builder(context, first.channelId)
             .setSmallIcon(first.smallIcon)
+            .apply { if (proxy != null) setLargeIcon(proxy.getLargeIcon()).setColor(proxy.color) }
             .setContentTitle(title)
             .setContentText(lines.joinToString(" · "))
             .setContentIntent(first.contentIntent)

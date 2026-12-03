@@ -982,6 +982,8 @@ private class MusicEngine(context: Context) {
             }
         }
 
+        // Keep the three-argument bridge compatible with cached music pages.
+        @Suppress("UNUSED_PARAMETER")
         @JavascriptInterface fun share(url: String, title: String, description: String) {
             if (!trustedPage || url.length > 8192) return
             val page = generation
@@ -990,11 +992,9 @@ private class MusicEngine(context: Context) {
             main.post {
                 if (!trustedPage || page != generation) return@post
                 val activity = currentActivity() ?: return@post
-                val shareTitle = title.take(160)
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_TITLE, shareTitle)
-                    .putExtra(Intent.EXTRA_SUBJECT, shareTitle)
-                    .putExtra(Intent.EXTRA_TEXT, "${description.take(500)}\n$url")
+                    .putExtra(Intent.EXTRA_TEXT, uri.toString())
+                    .apply { clipData = ClipData.newRawUri(null, uri) }
                 try { activity.startActivity(Intent.createChooser(send, "分享歌曲")) }
                 catch (_: android.content.ActivityNotFoundException) {
                     Toast.makeText(activity, "没有可分享的应用", Toast.LENGTH_SHORT).show()

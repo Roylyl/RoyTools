@@ -5,21 +5,22 @@ import UIKit
 @MainActor
 struct RoyToolsApp: App {
     private enum Destination: CaseIterable, Identifiable {
-        case music
         #if ROYTOOLS_MAC_PROXY
         case proxy
         #endif
-        case settings
+        case music, notch, settings, about
 
         var id: Self { self }
 
         var label: Label<Text, Image> {
             switch self {
-            case .music: Label("音乐", image: "TabMusic")
+            case .music: Label("音乐", systemImage: "music.note")
             #if ROYTOOLS_MAC_PROXY
-            case .proxy: Label("代理", image: "TabProxy")
+            case .proxy: Label("代理", systemImage: "globe")
             #endif
-            case .settings: Label("设置", image: "TabSettings")
+            case .notch: Label("刘海", systemImage: "rectangle.topthird.inset.filled")
+            case .settings: Label("设置", systemImage: "gearshape")
+            case .about: Label("关于", systemImage: "info.circle")
             }
         }
     }
@@ -36,10 +37,18 @@ struct RoyToolsApp: App {
     @State private var showsLaunchTransition = true
     @State private var favoritesRequest = 0
     @State private var quitting = false
+    @State private var notchPreferences: RoyToolsNotchPreferences
+    @State private var notchArtwork: Data?
 
     private var onPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     init() {
+        let login = MacMenuBridge.isSilentLoginLaunch
+        var preferences = RoyToolsNotchPreferences.load()
+        if login { preferences.enabled = MacLoginOptions.notch.enabled }
+        _notchPreferences = State(initialValue: preferences)
+        _showsLaunchTransition = State(initialValue: !login)
+        MacMenuBridge.install()
         RoyToolsDiagnosticLog.record(.app, "RoyTools启动")
     }
 
@@ -66,14 +75,77 @@ struct RoyToolsApp: App {
                     MacMenuBridge.install()
                     MacMenuBridge.publish(state)
                 }
+                .onChange(of: notchPreferences) { old, current in
+                    current.save(persistEnabled: old.enabled != current.enabled)
+                }
+                .onChange(of: notchPlayback, initial: true) { _, state in
+                    if let state { publishNotchPlayback(state) }
+                }
+                .task(id: notchPlayback?.artworkURL) {
+                    guard let url = notchPlayback?.artworkURL else {
+                        notchArtwork = nil
+                        return
+                    }
+                    let data = try? await MusicCover.artworkData(for: url)
+                    guard !Task.isCancelled, let state = notchPlayback, state.artworkURL == url else { return }
+                    notchArtwork = data
+                    publishNotchPlayback(state)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: MacNotchMediaBridge.requestSnapshot)) { _ in
+                    if let state = notchPlayback { publishNotchPlayback(state) }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: MacNotchMediaBridge.command)) { notice in
+                    switch notice.userInfo?["action"] as? String {
+                    case "togglePlayback": player.toggle()
+                    case "previous": player.previous()
+                    case "next": player.next()
+                    case "shuffle": player.toggleNotchShuffle()
+                    case "repeat": player.toggleNotchRepeat()
+                    case "seek":
+                        if let position = notice.userInfo?["position"] as? Double, position.isFinite {
+                            player.seek(to: position)
+                        }
+                    case "showApplication":
+                        destination = .music
+                        MacMenuBridge.show()
+                    default: break
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: MacMenuBridge.action)) { notice in
                     guard let action = notice.userInfo?["action"] as? String else { return }
                     Task { await handleMenu(action) }
                 }
                 #if ROYTOOLS_MAC_PROXY
-                .task { await proxy.restoreIfNeeded() }
+                .task {
+                    if MacMenuBridge.isSilentLoginLaunch && MacLoginOptions.takeProxyLoginRequest() {
+                        await proxy.startMacProxyAtLogin()
+                    } else {
+                        await proxy.restoreIfNeeded()
+                    }
+                }
+                .onChange(of: proxy.macProxyPermissionPrompt) { _, needsApproval in
+                    guard needsApproval else { return }
+                    showsPlayer = false
+                    destination = .proxy
+                    MacMenuBridge.show()
+                }
                 #endif
         }
+        .commands {
+            CommandGroup(replacing: .appTermination) {
+                Button("收起RoyTools") { MacMenuBridge.background() }
+                    .keyboardShortcut("q", modifiers: .command)
+            }
+        }
+    }
+
+    private var notchPlayback: MacNotchMediaBridge.Snapshot? {
+        notchPreferences.enabled ? MacNotchMediaBridge.Snapshot(player: player) : nil
+    }
+
+    private func publishNotchPlayback(_ state: MacNotchMediaBridge.Snapshot) {
+        // Keep the visible cover during a switch until the new request has finished.
+        MacNotchMediaBridge.publish(state, artwork: state.artworkURL == nil ? nil : notchArtwork)
     }
 
     private var menuState: MacMenuBridge.State {
@@ -119,19 +191,24 @@ struct RoyToolsApp: App {
             quitting = true
             defer { quitting = false }
             #if ROYTOOLS_MAC_PROXY
-            if proxy.isEnabled {
-                await proxy.toggle(false)
-            } else if proxy.macProxyRecoveryPending {
-                await proxy.restoreMacProxySettings()
-            }
-            if proxy.isEnabled || proxy.macProxyRecoveryPending {
-                showsPlayer = false
-                destination = .proxy
-                MacMenuBridge.show()
-                return
+            if proxy.macProxyAwaitingApproval {
+                proxy.cancelMacProxyApproval()
+            } else {
+                if proxy.isEnabled {
+                    await proxy.toggle(false)
+                } else if proxy.macProxyRecoveryPending {
+                    await proxy.restoreMacProxySettings()
+                }
+                if proxy.isEnabled || proxy.macProxyRecoveryPending {
+                    showsPlayer = false
+                    destination = .proxy
+                    MacMenuBridge.show()
+                    return
+                }
             }
             #endif
             player.saveSession()
+            RoyToolsDiagnosticLog.flush()
             MacMenuBridge.terminate()
         default:
             break
@@ -150,7 +227,12 @@ struct RoyToolsApp: App {
                 .tabViewBottomAccessory { miniPlayer }
         } else {
             adaptiveTabs.safeAreaInset(edge: .bottom, spacing: 0) {
-                miniPlayer.frame(maxWidth: .infinity).background(.bar)
+                if player.track != nil {
+                    miniPlayer
+                        .background(.regularMaterial, in: .capsule)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
+                }
             }
         }
     }
@@ -199,13 +281,21 @@ struct RoyToolsApp: App {
     private func screen(for tab: Destination) -> some View {
         switch tab {
         case .music:
-            MusicView(catalog: catalog, player: player, macFavoritesRequest: favoritesRequest)
+            MusicView(catalog: catalog, player: player, macFavoritesRequest: $favoritesRequest)
         #if ROYTOOLS_MAC_PROXY
         case .proxy:
             NavigationStack { ProxyView(vpn: proxy) }
         #endif
+        case .notch:
+            NavigationStack { MacNotchSettingsView(preferences: $notchPreferences) }
         case .settings:
-            SettingsView(appearance: $appearance)
+            NavigationStack { MacSettingsView() }
+        case .about:
+            #if ROYTOOLS_MAC_PROXY
+            MacAboutView(appearance: $appearance, vpn: proxy)
+            #else
+            MacAboutView(appearance: $appearance)
+            #endif
         }
     }
 }

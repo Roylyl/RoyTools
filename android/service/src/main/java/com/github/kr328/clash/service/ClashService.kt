@@ -6,7 +6,6 @@ import android.os.Looper
 import android.os.Binder
 import android.os.IBinder
 import com.github.kr328.clash.common.log.Log
-import com.github.kr328.clash.common.util.NotificationGroups
 import com.github.kr328.clash.service.clash.RuntimeSession
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
@@ -98,7 +97,6 @@ class ClashService : BaseService() {
         reason = null
         StatusProvider.serviceRunning = true
         try {
-            StaticNotificationModule.createNotificationChannel(this)
             StaticNotificationModule.notifyLoadingNotification(this)
             runtime.launch(
                 onFailure = { error ->
@@ -146,8 +144,7 @@ class ClashService : BaseService() {
     private fun finishRuntime(allowRestart: Boolean) {
         val completed = session.finish() ?: return
         StatusProvider.serviceRunning = false
-        stopForeground(true)
-        NotificationGroups.refresh(this, NotificationGroups.RUNTIME)
+        StaticNotificationModule.finishForeground(this)
         sendClashStopped(reason)
         Log.i("ClashService runtime stopped: ${reason ?: "successfully"}")
 

@@ -15,6 +15,15 @@
 |[RikkaX](https://github.com/RikkaApps/RikkaX)|preference-multiprocess1.0.0与parcelablelist2.0.1|对应版本本地Maven POM及[上游根许可证](https://github.com/RikkaApps/RikkaX/blob/master/LICENSE)均声明MIT，Copyright(c)2017 Rikka。[完整副本](docs/licenses/RikkaX-MIT.txt)。|
 |[Roylyl Music网页](https://github.com/Roylyl/roylyl.github.io/tree/main/music)|网页播放、缓存、筛选、曲库及歌单交互，经Android适配|网页代码采用仓库[GPLv3许可证](https://github.com/Roylyl/roylyl.github.io/blob/main/LICENSE)。歌曲、歌词、封面另见下文。|
 |[ASRtestII](https://github.com/Roylyl/ASRtestII)|用户指定的配色、页面布局、圆角、控件及品牌排版参考|本地参考工程及[公开许可证](https://github.com/Roylyl/ASRtestII/blob/main/LICENSE)均为Apache-2.0。[完整副本](docs/licenses/ASRtestII-Apache-2.0.txt)。参考不表示引入其ASR模型、音频或全部依赖。|
+|[Boring Notch](https://github.com/TheBoredTeam/boring.notch)|macOS刘海轮廓及展开布局、播放器、电池视图和插头与闪电图像|GPL-3.0，原项目由TheBoredTeam维护。|
+|[MediaRemoteAdapter v0.7.1](https://github.com/ungive/mediaremote-adapter/releases/tag/v0.7.1)|macOS系统「正在播放」数据和媒体控制适配器|BSD-3-Clause，Copyright(c)2025 Jonas van den Berg and contributors。[完整许可证](macos/Notch/MediaRemoteAdapter/LICENSE)|
+
+内置的MediaRemoteAdapter.framework来自上游v0.7.1源码，包含arm64和x86_64架构。在该版本源码根目录运行以下命令，即可构建同一部署目标的框架。
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
+cmake --build build --target MediaRemoteAdapter
+```
 
 根[NOTICE](NOTICE)原有Clash、AOSP、AndroidX声明原样保留，并补充RoyTools及合并模块的来源。各文件原有的许可头和版权不能被统一的RoyTools版权声明覆盖。
 

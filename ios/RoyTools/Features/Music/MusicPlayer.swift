@@ -79,12 +79,11 @@ final class MusicPlayer {
     @ObservationIgnored private var preloadSource: URL?
     @ObservationIgnored private var preloadIsFetching = false
     @ObservationIgnored private var systemPlayback: MusicSystemPlayback?
-    @ObservationIgnored private var pendingArtwork: (url: URL, image: UIImage)?
     @ObservationIgnored private var sleepTimer: Task<Void, Never>?
     @ObservationIgnored private var queueUndoTimer: Task<Void, Never>?
     @ObservationIgnored private var queueBeforeChange: [QueueEntry]?
     @ObservationIgnored private var didRestoreSession = false
-    @ObservationIgnored private var pendingSeek: PendingSeek?
+    private var pendingSeek: PendingSeek?
     @ObservationIgnored private var preparedAudioURL: URL?
 
     private func playerForPlayback() -> AVPlayer {
@@ -336,15 +335,6 @@ final class MusicPlayer {
         return player.rate
     }
 
-    func setSystemArtwork(_ image: UIImage, for url: URL) {
-        guard track?.coverURL == url else { return }
-        if let systemPlayback {
-            systemPlayback.setArtwork(image, for: url)
-        } else {
-            pendingArtwork = (url, image)
-        }
-    }
-
     func waitForAudioPreparation() async {
         await preparation?.value
     }
@@ -382,6 +372,7 @@ final class MusicPlayer {
     func updateRouting() {
         let network = MusicNetwork.shared
         guard let track, let url = track.audioURL else { return }
+        defer { systemPlayback?.update() }
         if isPreparing, network.isProxyReady || !network.requiresProxy(for: url) {
             playTrack(track, from: position)
             return
@@ -453,10 +444,6 @@ final class MusicPlayer {
         statusObserver = nil
         playbackObserver = nil
         if autoplay, systemPlayback == nil { systemPlayback = MusicSystemPlayback(player: self) }
-        if let pendingArtwork, pendingArtwork.url == selection.coverURL {
-            systemPlayback?.setArtwork(pendingArtwork.image, for: pendingArtwork.url)
-        }
-        if systemPlayback != nil || pendingArtwork?.url != selection.coverURL { pendingArtwork = nil }
         saveSession(position: startTime)
         systemPlayback?.update()
         guard autoplay else { return }

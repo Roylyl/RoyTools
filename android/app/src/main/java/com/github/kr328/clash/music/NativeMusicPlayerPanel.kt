@@ -266,18 +266,17 @@ internal class NativeMusicPlayerPanel(
     private val next = iconButton(R.drawable.ic_music_player_next, "下一首", "next")
     private val queue = iconButton(R.drawable.ic_music_queue, "播放队列", "queue")
     private val buffering = LinearLayout(activity).apply {
-        gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        setPadding(0, dp(3), 0, 0)
+        gravity = Gravity.CENTER_VERTICAL
+        isBaselineAligned = false
         visibility = View.INVISIBLE
         addView(ProgressBar(activity, null, android.R.attr.progressBarStyleSmall).apply {
             isIndeterminate = true
             indeterminateTintList = ColorStateList.valueOf(accent)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(12), dp(12)).apply { gravity = Gravity.CENTER_VERTICAL })
+        }, LinearLayout.LayoutParams(dp(12), dp(12)))
         addView(label(12f, muted).apply {
             text = "正在缓冲"
-            gravity = Gravity.CENTER_VERTICAL
-        }, LinearLayout.LayoutParams(-2, dp(16)).apply { marginStart = dp(6) })
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6) })
     }
 
     init {
@@ -331,7 +330,12 @@ internal class NativeMusicPlayerPanel(
                 topMargin = dp(4)
             })
             addView(controls, contentRow(dp(52)))
-            addView(buffering, LinearLayout.LayoutParams(-1, dp(if (compactHeight) 20 else 38)))
+            addView(FrameLayout(activity).apply {
+                minimumHeight = dp(if (compactHeight) 20 else 38)
+                addView(buffering, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                    topMargin = dp(3)
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
         }
         view.addView(shell, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER).apply {
             val width = activity.resources.configuration.screenWidthDp

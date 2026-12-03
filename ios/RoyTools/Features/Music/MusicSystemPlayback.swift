@@ -4,6 +4,12 @@ import UIKit
 
 @MainActor
 final class MusicSystemPlayback {
+    private struct ArtworkRequest: Equatable {
+        let trackID: String
+        let url: URL
+        let routeGeneration: Int
+    }
+
     private weak var player: MusicPlayer?
     private let commands = MPRemoteCommandCenter.shared()
     private let infoCenter = MPNowPlayingInfoCenter.default()
@@ -11,6 +17,8 @@ final class MusicSystemPlayback {
     private var observers: [NSObjectProtocol] = []
     private var artwork: MPMediaItemArtwork?
     private var artworkURL: URL?
+    private var artworkRequest: ArtworkRequest?
+    private var artworkTask: Task<Void, Never>?
     private var interruptedTrack: UUID?
 
     init(player: MusicPlayer) {
@@ -48,6 +56,7 @@ final class MusicSystemPlayback {
     }
 
     deinit {
+        artworkTask?.cancel()
         for (command, target) in targets { command.removeTarget(target) }
         observers.forEach(NotificationCenter.default.removeObserver)
     }
@@ -74,20 +83,39 @@ final class MusicSystemPlayback {
         }
     }
 
-    func setArtwork(_ image: UIImage, for url: URL) {
-        artworkURL = url
-        artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable size in
-            image.preparingThumbnail(of: size) ?? image
+    private func updateArtwork(for track: MusicTrack) {
+        if artwork != nil, artworkURL == track.coverURL { return }
+        artwork = nil
+        artworkURL = nil
+        let request = track.coverURL.map {
+            ArtworkRequest(trackID: track.id, url: $0, routeGeneration: MusicNetwork.shared.generation)
         }
-        update()
+        guard request != artworkRequest else { return }
+        artworkTask?.cancel()
+        artworkRequest = request
+        artworkTask = request.map { request in
+            Task { [weak self] in
+                let data = try? await MusicCover.artworkData(for: request.url)
+                guard !Task.isCancelled, let self, self.artworkRequest == request,
+                      self.player?.track?.id == request.trackID,
+                      self.player?.track?.coverURL == request.url else { return }
+                self.artworkTask = nil
+                guard let data, let image = MusicCover.thumbnail(data, pixels: 512) else {
+                    self.artworkRequest = nil
+                    return
+                }
+                self.artworkURL = request.url
+                self.artwork = MPMediaItemArtwork(boundsSize: image.size) { @Sendable size in
+                    image.preparingThumbnail(of: size) ?? image
+                }
+                self.update()
+            }
+        }
     }
 
     func update() {
         guard let player, let track = player.track else { return }
-        if artworkURL != track.coverURL {
-            artwork = nil
-            artworkURL = nil
-        }
+        updateArtwork(for: track)
         let duration = player.duration
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,

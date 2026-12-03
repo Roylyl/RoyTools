@@ -6,6 +6,9 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import android.net.Uri
+import com.github.kr328.clash.common.constants.Authorities
+import com.github.kr328.clash.service.StatusProvider
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.github.kr328.clash.common.util.intent
@@ -444,8 +447,16 @@ class MainActivity : BaseActivity<MainDesign>() {
             .setPositiveButton("知道了", null).show()
     }
 
+    private fun refreshProxyNotification() {
+        launch(Dispatchers.IO) {
+            contentResolver.call(Uri.parse("content://${Authorities.STATUS_PROVIDER}"),
+                StatusProvider.METHOD_REFRESH_NOTIFICATION, null, null)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
+        refreshProxyNotification()
         UpdateScheduler.checkOnLaunch(this)
         if (selectedTab == TAB_FORWARD) forwardPanel?.refresh()
         com.github.kr328.clash.widget.ProxyWidgetProvider.refresh(this)
@@ -600,8 +611,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val requestPermissionLauncher =
                 registerForActivityResult(RequestPermission()
-                ) { isGranted: Boolean ->
-                }
+                ) { granted -> if (granted) refreshProxyNotification() }
             if (ContextCompat.checkSelfPermission(
                     this,
                     android.Manifest.permission.POST_NOTIFICATIONS

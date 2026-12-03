@@ -125,20 +125,11 @@ final class MusicWidgetPlayback {
     }
 
     private func updateArtwork(for request: ArtworkRequest) async {
-        let url = request.url
-        var bytes = MusicCache.cachedData(for: url, kind: .artwork)
-        if bytes == nil {
-            let request = URLRequest(url: url, timeoutInterval: 20)
-            bytes = try? await MusicNetwork.shared.data(for: request, limit: MusicCache.artworkLimit)
-            if let bytes, !Task.isCancelled { MusicCache.save(bytes, for: url, kind: .artwork) }
-        }
+        let bytes = try? await MusicCover.artworkData(for: request.url)
         guard !Task.isCancelled, artworkRequest == request, player.track?.id == request.trackID else { return }
         guard let bytes, let image = MusicCover.thumbnail(bytes, pixels: 108) else {
             artworkRequest = nil
             return
-        }
-        if let cover = MusicCover.thumbnail(bytes, pixels: 512) {
-            player.setSystemArtwork(cover, for: url)
         }
         var snapshot = makeSnapshot()
         snapshot.artwork = image.jpegData(compressionQuality: 0.8)

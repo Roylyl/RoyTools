@@ -11,7 +11,6 @@ import android.os.Build
 import com.github.kr328.clash.common.compat.pendingIntentFlags
 import com.github.kr328.clash.common.constants.Components
 import com.github.kr328.clash.common.log.Log
-import com.github.kr328.clash.common.util.NotificationGroups
 import com.github.kr328.clash.service.clash.RuntimeSession
 import com.github.kr328.clash.service.clash.clashRuntime
 import com.github.kr328.clash.service.clash.module.*
@@ -44,14 +43,13 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         val config = install(ConfigurationModule(self))
         val network = install(NetworkObserveModule(self))
 
-        install(DynamicNotificationModule(self))
-
         install(AppListCacheModule(self))
         install(TimeZoneModule(self))
         install(SuspendModule(self))
 
         try {
             tun.open()
+            install(DynamicNotificationModule(self))
 
             while (isActive) {
                 val quit = select<Boolean> {
@@ -122,7 +120,6 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
         reason = null
         StatusProvider.serviceRunning = true
         try {
-            StaticNotificationModule.createNotificationChannel(this)
             StaticNotificationModule.notifyLoadingNotification(this)
             runtime.launch(
                 onFailure = { error ->
@@ -170,8 +167,7 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
     private fun finishRuntime(allowRestart: Boolean) {
         val completed = session.finish() ?: return
         StatusProvider.serviceRunning = false
-        stopForeground(true)
-        NotificationGroups.refresh(this, NotificationGroups.RUNTIME)
+        StaticNotificationModule.finishForeground(this)
         sendClashStopped(reason)
         Log.i("TunService runtime stopped: ${reason ?: "successfully"}")
 

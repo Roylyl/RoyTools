@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/mixed"
+	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
@@ -78,23 +80,34 @@ func main() {
 	dataDir := options.String("data-dir", "", "Mihomo data directory")
 	port := options.Int("port", 0, "loopback listener port, or zero for an assigned port")
 	parentPipe := options.Bool("parent-pipe", false, "stop when the parent closes stdin")
+	useTun := options.Bool("tun", false, "create a macOS TUN interface and routes")
 	if err := options.Parse(os.Args[1:]); err != nil || options.NArg() != 0 || *configFile == "" || *dataDir == "" || *port < 0 || *port > 65535 {
 		fmt.Fprintln(os.Stderr, "RoyToolsMacCore: invalid startup options")
 		os.Exit(2)
 	}
 
-	if err := run(*configFile, *dataDir, *port, *parentPipe); err != nil {
+	if err := run(*configFile, *dataDir, *port, *parentPipe, *useTun); err != nil {
 		fmt.Fprintln(os.Stderr, "RoyToolsMacCore:", err)
 		os.Exit(1)
 	}
 }
 
-func run(configFile, dataDir string, port int, parentPipe bool) error {
+func run(configFile, dataDir string, port int, parentPipe, useTun bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	home, err := filepath.Abs(dataDir)
-	if err != nil || os.MkdirAll(home, 0700) != nil {
+	if err != nil {
+		return errors.New("could not prepare the core data directory")
+	}
+	if useTun {
+		if os.Geteuid() != 0 || !parentPipe {
+			return errors.New("TUN requires the privileged RoyTools service and its control pipe")
+		}
+		if !privateTunSession(home, configFile) {
+			return errors.New("TUN requires a private, root-owned session directory and configuration")
+		}
+	} else if err := os.MkdirAll(home, 0700); err != nil {
 		return errors.New("could not prepare the core data directory")
 	}
 	machine.home = home
@@ -132,14 +145,56 @@ func run(configFile, dataDir string, port int, parentPipe bool) error {
 	if err != nil {
 		return errors.New("could not determine the proxy listener port")
 	}
+	var tunListener *sing_tun.Listener
+	if useTun {
+		tunListener, err = sing_tun.New(macTunOptions(), tunnel.Tunnel)
+		if err != nil {
+			return fmt.Errorf("could not start the macOS TUN interface: %w", err)
+		}
+		defer tunListener.Close()
+		if _, err = fmt.Printf("ROYTOOLS_TUN_INTERFACE=%s\nROYTOOLS_TUN=on\n", tunListener.Config().Device); err != nil {
+			return errors.New("could not report the macOS TUN interface")
+		}
+	}
 	if _, err = fmt.Printf("ROYTOOLS_PROXY_PORT=%s\n", boundPort); err != nil {
 		return errors.New("could not report the proxy listener port")
 	}
 	if parentPipe {
-		return serve(ctx, os.Stdin, os.Stdout, active)
+		return serve(ctx, os.Stdin, os.Stdout, active, tunListener)
 	}
 	<-ctx.Done()
 	return nil
+}
+
+func macTunOptions() LC.Tun {
+	return LC.Tun{
+		Enable:              true,
+		Stack:               C.TunGvisor,
+		AutoRoute:           true,
+		AutoDetectInterface: true,
+		MTU:                 1500,
+		Inet4Address:        []netip.Prefix{ipv4},
+		Inet6Address:        []netip.Prefix{ipv6},
+		DNSHijack:           []string{"any:53"}, // the listener handles TCP and UDP
+	}
+}
+
+func privateTunSession(home, configFile string) bool {
+	configPath, err := filepath.Abs(configFile)
+	if err != nil || filepath.Dir(configPath) != home {
+		return false
+	}
+	for _, path := range []string{home, configPath} {
+		info, err := os.Lstat(path)
+		if err != nil || info.IsDir() != (path == home) || info.Mode().Perm()&0o077 != 0 ||
+			(!info.IsDir() && !info.Mode().IsRegular()) {
+			return false
+		}
+		if stat, ok := info.Sys().(*syscall.Stat_t); !ok || stat.Uid != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func readProfile(path string) ([]byte, error) {
@@ -163,7 +218,7 @@ func readProfile(path string) ([]byte, error) {
 	return json.Marshal(profileRequest{Mode: "default", SubscriptionYAML: string(data)})
 }
 
-func restrictMacProfile(raw *config.RawConfig) {
+func restrictMacProfile(raw *config.RawConfig) error {
 	// The shared profile removes subscription-owned listeners and API controllers.
 	// An unsandboxed Mac helper must also retain these host-specific restrictions.
 	raw.BindAddress = "127.0.0.1"
@@ -171,6 +226,26 @@ func restrictMacProfile(raw *config.RawConfig) {
 	raw.TLS = config.RawTLS{}
 	raw.ExternalUIURL = ""
 	raw.GeoAutoUpdate = false
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	// Use the engine's cache names for downloads, avoiding collisions with staged files.
+	// File providers (including RoyTools' versioned rules) can only read session files.
+	for _, providers := range []map[string]map[string]any{raw.ProxyProvider, raw.RuleProvider} {
+		for _, provider := range providers {
+			switch provider["type"] {
+			case "http":
+				delete(provider, "path")
+			case "file":
+				path, ok := provider["path"].(string)
+				relative, err := filepath.Rel(machine.home, C.Path.Resolve(path))
+				if !ok || path == "" || err != nil || relative == "." || !filepath.IsLocal(relative) {
+					return errors.New("TUN file providers must use paths inside the session directory")
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func reloadProfile(input []byte) (profileRequest, error) {
@@ -186,7 +261,7 @@ func reloadProfile(input []byte) (profileRequest, error) {
 	return active, nil
 }
 
-func serve(ctx context.Context, input io.Reader, output io.Writer, active profileRequest) error {
+func serve(ctx context.Context, input io.Reader, output io.Writer, active profileRequest, tunListener *sing_tun.Listener) error {
 	lines := make(chan string)
 	readError := make(chan error, 1)
 	go func() {
@@ -218,7 +293,7 @@ func serve(ctx context.Context, input io.Reader, output io.Writer, active profil
 			if json.Unmarshal([]byte(line), &request) != nil {
 				return errors.New("invalid parent command")
 			}
-			result := runCommand(ctx, request, &active)
+			result := runCommand(ctx, request, &active, tunListener)
 			if err := encoder.Encode(response{ID: request.ID, Reply: result}); err != nil {
 				return errors.New("could not write the parent reply")
 			}
@@ -226,7 +301,7 @@ func serve(ctx context.Context, input io.Reader, output io.Writer, active profil
 	}
 }
 
-func runCommand(ctx context.Context, request command, active *profileRequest) reply {
+func runCommand(ctx context.Context, request command, active *profileRequest, tunListener *sing_tun.Listener) reply {
 	switch request.Kind {
 	case "status":
 		return currentStatus(*active, true)
@@ -236,6 +311,9 @@ func runCommand(ctx context.Context, request command, active *profileRequest) re
 		profile, err := reloadProfile(request.Payload)
 		if err != nil {
 			return reply{Message: "Mihomo无法加载代理配置，请检查规则、节点或端口。"}
+		}
+		if tunListener != nil {
+			tunListener.OnReload()
 		}
 		*active = profile
 		return currentStatus(*active, true)

@@ -1056,10 +1056,9 @@
     if (!t) return;
     const id=encodeURIComponent(t.id),root='https://roylyl.github.io/music/';
     const link=catalogSync.hasSharePage(t.id)?`${root}share/${id}.html`:`${root}?track=${id}&full=1`;
-    const data={title:`${t.title}－${t.artist}`,text:`${t.artist}｜${t.album}｜Roylyl Music`,url:link};
-    if(nativeCall('share',link,data.title,data.text))return;
+    if(nativeCall('share',link,'',''))return;
     if (navigator.share) {
-      try { await navigator.share(data); return; }
+      try { await navigator.share({url:link}); return; }
       catch (error) { if (error.name === 'AbortError') return; }
     }
     try { await copyText(link); notify('分享链接已复制'); }

@@ -1,0 +1,5 @@
+# Windows本地联调用。导入后选择「默认」，所有测试请求从直连出口转发。
+mode: rule
+allow-lan: false
+rules:
+  - MATCH,DIRECT

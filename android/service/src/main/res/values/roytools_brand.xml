@@ -1,3 +1,6 @@
 <resources>
     <string name="roytools_vpn_name" translatable="false">RoyTools VPN</string>
+    <string name="roytools_proxy_status_idle">代理未启用</string>
+    <color name="proxy_notice_idle">#2867A3</color>
+    <color name="proxy_notice_active">#CF2F3A</color>
 </resources>

@@ -7,7 +7,7 @@ repo_root="$(cd "$mac_root/.." && pwd)"
 usage() {
     cat <<'EOF'
 Usage: bash macos/build-app.sh [--output-dir DIR] [--configuration Debug|Release]
-       [--helper FILE] [--dmg]
+       [--helper FILE] [--sign-identity IDENTITY] [--dmg]
 
 Build an Apple Silicon Mac Catalyst app from the iPad source.
 --helper bundles Mihomo and the native system proxy helper for local use.
@@ -17,6 +17,7 @@ EOF
 output=""
 configuration=Release
 helper=""
+sign_identity=-
 make_dmg=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -30,6 +31,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --helper)
             helper="${2:?--helper requires an executable path}"
+            shift 2
+            ;;
+        --sign-identity)
+            sign_identity="${2:?--sign-identity requires a Developer ID Application identity}"
             shift 2
             ;;
         --dmg)
@@ -60,6 +65,14 @@ if [[ -n "$helper" && ! -x "$helper" ]]; then
     exit 2
 fi
 
+sign_code() {
+    if [[ "$sign_identity" == - ]]; then
+        codesign --force --sign - "$@"
+    else
+        codesign --force --sign "$sign_identity" --timestamp --options runtime "$@"
+    fi
+}
+
 output="${output:-$mac_root/build}"
 mkdir -p "$output"
 output="$(cd "$output" && pwd)"
@@ -75,6 +88,7 @@ cp "$repo_root/$catalog_dir/"{catalog,share-pages}.json "$workspace/$catalog_dir
 menu_bundle="$workspace/RoyToolsMenuBar.bundle"
 mkdir -p "$menu_bundle/Contents/MacOS" "$menu_bundle/Contents/Resources"
 cp "$mac_root/MenuBar/Info.plist" "$menu_bundle/Contents/Info.plist"
+notch_root="$mac_root/Notch"
 python3 - "$repo_root/ios/RoyTools/Assets.xcassets/LaunchWordmark.imageset/RoyTools.svg" \
     "$menu_bundle/Contents/Resources/MenuWordmark.svg" <<'PY'
 import sys
@@ -90,9 +104,34 @@ for path in root.iter("{%s}path" % namespace):
     path.set("fill", "#FFFFFF")
 mark.write(sys.argv[2], encoding="utf-8")
 PY
+menu_binary="$menu_bundle/Contents/MacOS/RoyToolsMenuBar"
 xcrun --sdk macosx swiftc -O -emit-library -module-name RoyToolsMenuBar -target arm64-apple-macos14.0 \
-    "$mac_root"/MenuBar/*.swift -o "$menu_bundle/Contents/MacOS/RoyToolsMenuBar"
-codesign --force --sign - "$menu_bundle"
+    "$mac_root"/MenuBar/*.swift "$mac_root/Sources/MacLoginLaunch.swift" \
+    "$notch_root/NotchIPC.swift" "$notch_root/NotchPermissions.swift" "$notch_root/RoyToolsNotchPreferences.swift" \
+    "$mac_root/Tunnel/Protocol.swift" -o "$menu_binary"
+if xcrun otool -L "$menu_binary" | awk '/SwiftUI(Core)?\.framework/ { ui = 1 } END { exit !ui }'; then
+    printf 'RoyToolsMenuBar must run inside Catalyst without a native SwiftUI dependency.\n' >&2
+    exit 1
+fi
+if [[ -n "$helper" ]]; then
+    bridge_symbols="$(xcrun nm -gU "$menu_binary" | awk '{print $NF}')"
+    for symbol in roytools_tun_open roytools_tun_start roytools_tun_dns roytools_tun_invalidate \
+        roytools_system_proxy_set roytools_system_proxy_state; do
+        if ! awk -v name="_$symbol" '$0 == name { found = 1 } END { exit !found }' <<< "$bridge_symbols"; then
+            printf 'RoyToolsMenuBar is missing exported symbol %s.\n' "$symbol" >&2
+            exit 1
+        fi
+    done
+fi
+sign_code "$menu_bundle"
+
+notch_app="$workspace/RoyToolsMacNotch.app"
+mkdir -p "$notch_app/Contents/MacOS" "$notch_app/Contents/Resources"
+cp "$notch_root/Info.plist" "$notch_app/Contents/Info.plist"
+cp "$notch_root/Resources/"{NotchPlug,NotchBolt}.png "$notch_app/Contents/Resources/"
+xcrun --sdk macosx swiftc -O -parse-as-library -module-name RoyToolsMacNotch -target arm64-apple-macos14.0 \
+    "$notch_root"/*.swift -o "$notch_app/Contents/MacOS/RoyToolsMacNotch"
+sign_code "$notch_app"
 
 if [[ -n "$helper" ]]; then
     python3 "$mac_root/prepare-project.py" "$workspace/ios" proxy
@@ -105,6 +144,26 @@ if [[ -n "$helper" ]]; then
     fi
     xcrun --sdk macosx swiftc -O -target arm64-apple-macos14.0 \
         "${system_proxy_sources[@]}" -o "$workspace/RoyToolsMacSystemProxy"
+    install -m 755 "$helper" "$workspace/RoyToolsMacCore"
+    sign_code "$workspace/RoyToolsMacCore"
+    # Pin the executable that the daemon will copy and verify in a root-owned directory.
+    python3 - "$workspace/RoyToolsMacCore" "$workspace/TUNCoreRequirement.swift" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+display = subprocess.run(["codesign", "-d", "-r-", sys.argv[1]], text=True,
+                         capture_output=True, check=True)
+requirements = display.stdout + display.stderr
+prefix = "designated => "
+requirement = next(line.removeprefix("# ").removeprefix(prefix) for line in requirements.splitlines()
+                   if line.removeprefix("# ").startswith(prefix))
+Path(sys.argv[2]).write_text("let tunCoreRequirement = " + json.dumps(requirement, ensure_ascii=False) + "\n")
+PY
+    xcrun --sdk macosx swiftc -O -target arm64-apple-macos14.0 \
+        "$mac_root"/Tunnel/*.swift "$mac_root/SystemProxy/Settings.swift" \
+        "$workspace/TUNCoreRequirement.swift" -o "$workspace/RoyToolsMacTUN"
 else
     python3 "$mac_root/prepare-project.py" "$workspace/ios"
 fi
@@ -120,15 +179,40 @@ xcodebuild -project "$workspace/ios/RoyTools.xcodeproj" -scheme RoyTools \
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS=$compile_conditions" -quiet build
 
 app="$workspace/DerivedData/Build/Products/$configuration-maccatalyst/RoyTools.app"
-mkdir -p "$app/Contents/PlugIns"
+plutil -replace LSUIElement -bool YES "$app/Contents/Info.plist"
+# The menu bar remains interactive after the last window closes. Let the host
+# run its normal quit handler so playback and proxy settings can be saved.
+plutil -replace NSSupportsAutomaticTermination -bool NO "$app/Contents/Info.plist"
+plutil -replace NSSupportsSuddenTermination -bool NO "$app/Contents/Info.plist"
+login_item="$app/Contents/Library/LoginItems/RoyToolsLoginItem.app"
+mkdir -p "$login_item/Contents/MacOS"
+cp "$mac_root/Login/Info.plist" "$login_item/Contents/Info.plist"
+for key in CFBundleVersion CFBundleShortVersionString; do
+    plutil -replace "$key" -string "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" "$login_item/Contents/Info.plist"
+done
+xcrun --sdk macosx swiftc -O -parse-as-library -module-name RoyToolsLoginItem -target arm64-apple-macos14.0 \
+    "$mac_root/Login/LoginItem.swift" "$mac_root/Sources/MacLoginLaunch.swift" -o "$login_item/Contents/MacOS/RoyToolsLoginItem"
+sign_code "$login_item"
+helpers_dir="$app/Contents/Helpers"
+mkdir -p "$app/Contents/PlugIns" "$helpers_dir"
 ditto "$menu_bundle" "$app/Contents/PlugIns/RoyToolsMenuBar.bundle"
+ditto "$notch_app" "$helpers_dir/RoyToolsMacNotch.app"
+media_adapter="$mac_root/Notch/MediaRemoteAdapter"
+frameworks="$app/Contents/Frameworks"
+resources="$app/Contents/Resources"
+mkdir -p "$frameworks" "$resources"
+ditto "$media_adapter/MediaRemoteAdapter.framework" "$frameworks/MediaRemoteAdapter.framework"
+cp "$media_adapter/mediaremote-adapter.pl" "$resources/"
+cp "$media_adapter/LICENSE" "$resources/MediaRemoteAdapter-LICENSE.txt"
+sign_code "$frameworks/MediaRemoteAdapter.framework"
 if [[ -n "$helper" ]]; then
-    helpers_dir="$app/Contents/Helpers"
-    mkdir -p "$helpers_dir"
-    install -m 755 "$helper" "$helpers_dir/RoyToolsMacCore"
+    install -m 755 "$workspace/RoyToolsMacCore" "$helpers_dir/RoyToolsMacCore"
     install -m 755 "$workspace/RoyToolsMacSystemProxy" "$helpers_dir/RoyToolsMacSystemProxy"
-    codesign --force --sign - "$helpers_dir/RoyToolsMacCore"
-    codesign --force --sign - "$helpers_dir/RoyToolsMacSystemProxy"
+    install -m 755 "$workspace/RoyToolsMacTUN" "$helpers_dir/RoyToolsMacTUN"
+    mkdir -p "$app/Contents/Library/LaunchDaemons"
+    cp "$mac_root/Tunnel/com.roylyl.tools.mac.tun.plist" "$app/Contents/Library/LaunchDaemons/"
+    sign_code "$helpers_dir/RoyToolsMacSystemProxy"
+    sign_code "$helpers_dir/RoyToolsMacTUN"
     geo_data="$repo_root/ios/Engine/GeoData"
     if [[ -d "$geo_data" ]]; then
         resources="$app/Contents/Resources/GeoData"
@@ -139,9 +223,9 @@ if [[ -n "$helper" ]]; then
             fi
         done
     fi
-    codesign --force --sign - "$app"
+    sign_code "$app"
 else
-    codesign --force --sign - --entitlements "$mac_root/Config/App.entitlements" "$app"
+    sign_code --entitlements "$mac_root/Config/App.entitlements" "$app"
 fi
 
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"

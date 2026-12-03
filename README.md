@@ -4,113 +4,95 @@
 
 <h1 align="center">RoyTools</h1>
 
-<p align="center">在Android、iPhone、iPad和Mac上播放和离线下载音乐，使用Mihomo代理。Android还支持Telegram通知转发和刷新率控制。</p>
+<p align="center">在Android、iPhone、iPad和Mac上听歌、离线下载，用Mihomo管理代理与分流。</p>
 
 <p align="center">
   <a href="https://github.com/Roylyl/RoyTools/releases/latest"><img src="https://img.shields.io/github/v/release/Roylyl/RoyTools?style=flat-square&amp;display_name=tag&amp;label=%E5%B7%B2%E5%8F%91%E8%A1%8C&amp;color=007AFF" alt="最新公开发行版本"></a>
-  <a href="#android安装"><img src="https://img.shields.io/badge/Android-12%2B-007AFF?style=flat-square" alt="Android12及以上"></a>
-  <a href="#ios安装"><img src="https://img.shields.io/badge/iOS-17%2B-555555?style=flat-square" alt="iOS17及以上"></a>
+  <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-12%2B-007AFF?style=flat-square" alt="Android12及以上"></a>
+  <a href="#下载与安装"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-555555?style=flat-square" alt="iOS与iPadOS17及以上"></a>
+  <a href="#下载与安装"><img src="https://img.shields.io/badge/macOS-14%2B-007AFF?style=flat-square" alt="macOS14及以上，Apple芯片"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Roylyl/RoyTools?style=flat-square&amp;label=%E8%AE%B8%E5%8F%AF&amp;color=555555" alt="开源许可证"></a>
   <a href="https://github.com/Roylyl/RoyTools/releases"><img src="https://img.shields.io/github/downloads/Roylyl/RoyTools/total?style=flat-square&amp;label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&amp;color=007AFF" alt="发行附件累计下载量"></a>
-  <a href="https://github.com/Roylyl/RoyTools/stargazers"><img src="https://img.shields.io/github/stars/Roylyl/RoyTools?style=flat-square&amp;label=Stars&amp;color=555555" alt="GitHubStars数量"></a>
+  <a href="https://github.com/Roylyl/RoyTools/stargazers"><img src="https://img.shields.io/github/stars/Roylyl/RoyTools?style=flat-square&amp;label=Stars&amp;color=555555" alt="GitHub Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Roylyl/RoyTools/releases/latest">Android下载</a> · <a href="#ios安装">iOS安装</a> · <a href="#macos安装">macOS安装</a> · <a href="#从源码构建">源码构建</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
+  <a href="https://github.com/Roylyl/RoyTools/releases/latest">下载Android与Mac版</a> · <a href="ios/README.md">安装iPhone与iPad版</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#从源码构建">源码构建</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
 </p>
+
+## 下载与安装
+
+| 平台 | 运行要求 | 安装方式 |
+| --- | --- | --- |
+| Android | Android12及以上，arm64-v8a | 从[发行页](https://github.com/Roylyl/RoyTools/releases/latest)下载`RoyTools-版本号.apk`并安装。同签名旧版可直接覆盖更新。 |
+| Mac | macOS14及以上，Apple芯片 | 从[发行页](https://github.com/Roylyl/RoyTools/releases/latest)下载`RoyTools-版本号-macOS-arm64.dmg`，将RoyTools拖入「应用程序」，再从那里打开。 |
+| iPhone、iPad | iOS17或iPadOS17及以上 | 用Mac上的Xcode构建安装。完整版需要签名团队支持Packet Tunnel和App Groups。免费开发者账户可安装无VPN的「RoyTools Beta」，使用音乐播放与下载。[完整版安装](ios/README.md) · [免费账户安装](ios/iOS免费开发者无VPN版本安装方法.md) |
 
 ## 快速开始
 
-### Android安装
+- 从「音乐」开始听歌。打开「音乐→全部歌曲」，选一首开始播放，也可以从专辑或歌单进入。点迷你播放器查看封面、同步歌词和队列。
+- 需要同步歌单时，打开「音乐→设置→检查曲库更新」，获取Roylyl/Music的最新歌曲、歌单和分享页索引。平时启动应用读取本地目录，离线时也能浏览。[曲库仓库](https://github.com/Roylyl/Music) · [网页版播放器](https://roylyl.github.io/music/)
+- 第一次使用代理时，在「代理→配置」导入自己的HTTPS订阅或本地Clash/Mihomo配置文件，选中后返回代理首页，打开开关。Android和Apple移动端完整版首次连接时按系统提示允许VPN。Mac默认使用系统代理，2.3.3起也可选TUN。希望沿用服务商规则时，分流模式选「默认」。
 
-在GitHub发行页下载`RoyTools-版本号.apk`并安装。适用于Android12及以上的arm64-v8a设备，覆盖安装需沿用相同签名。[GitHub发行页](https://github.com/Roylyl/RoyTools/releases/latest) · [Android构建](#android构建)
+## 音乐播放与下载
 
-### iOS安装
+- 按歌名、歌手或专辑搜索，浏览歌单和收藏。全屏播放器支持同步歌词、切换播放模式、调整队列和定时关闭。iPhone和iPad还可在锁屏与控制中心查看封面、切歌或拖动进度。
+- 单曲、专辑和歌单均可离线下载。「正在下载」显示每项进度与速度，可优先下载某一首、暂停或移除任务。打开「边听边存」后，完整缓存的歌曲会自动进入已下载列表。
+- 「管理缓存」可分别清理音频、歌词和封面，也可以给已下载的歌曲补齐歌词或封面。
+- 分享歌曲时，2.3.3起只发送链接。已发布分享页的歌曲会打开与网页版相同的专页。新歌在专页发布前可通过链接直接进入播放页。
 
-iPhone需iOS17或更新版本，iPad需iPadOS17或更新版本。使用Mac上的Xcode构建和安装。完整版的VPN需要签名团队具备Packet Tunnel和App Groups能力。使用免费开发者账户时，可以构建无VPN版本，用于音乐和设置。[iOS构建与签名](ios/README.md) · [免费开发者安装方法](ios/iOS免费开发者无VPN版本安装方法.md)
+## 代理分流与节点
 
-### macOS安装
+代理模式决定哪些流量走代理。在「代理节点」可以选择已代理流量使用的节点或代理组。
 
-Mac版适用于搭载Apple芯片且运行macOS14或更新版本的Mac。安装包使用`RoyTools-版本号-macOS-arm64.dmg`。打开通过Developer ID签名并公证的发行包，将RoyTools拖到「应用程序」。从源码构建的本机版可按Mac构建指南使用。[Mac构建与使用](macos/README.md)
+| 模式 | 转发方式 |
+| --- | --- |
+| 默认 | 由服务商配置决定分流和代理组。节点页初始显示「服务商默认」。主动选择后可点「恢复服务商默认」清除当前配置的手动选择。 |
+| 规则 | 按Roylyl分流规则决定代理或直连。 |
+| 音乐 | 代理RoyTools访问匹配音乐域名的请求，包括曲库、音频、歌词和封面。 |
+| AI | 代理AIforHK规则匹配的域名和IP，其他流量直连。 |
+| 全局 | 交给RoyTools的流量全部走代理。可在节点页指定出口，或自动选用可用代理。 |
+| 直连 | 交给RoyTools的流量直接连接。 |
 
-### 开始使用
+「规则」「音乐」「AI」命中代理规则时，沿用订阅为该流量分配的代理组及组内选择。订阅未分配代理出口时，使用备用出口。
 
-- 播放音乐时，打开「音乐→全部歌曲」，也可从专辑或歌单选曲。「音乐→设置→检查曲库更新」可同步最新曲库与歌单。
-- 使用代理时，在「代理→配置」导入自己的HTTPS订阅或本地Clash/Mihomo YAML。选中配置并返回代理首页，Android、iPhone和iPad开启VPN，Mac开启「系统代理」。首次连接可从「默认」模式开始。
+「配置」支持编辑和批量更新订阅，「代理节点」支持单独或批量测速。需要给其他设备使用时，在「局域网共享」设置端口，将显示的HTTP或SOCKS5地址填到同一网络的设备上。分流规则可在代理首页独立更新。[规则更新说明](docs/ROUTING_RULES.md)
 
-## 音乐
+## Mac桌面功能
 
-- 按歌名、歌手和专辑搜索，也可浏览收藏和歌单。日常打开应用时读取本地曲库，离线也可查看上次同步的目录。[Roylyl/Music曲库](https://github.com/Roylyl/Music) · [Roylyl Music网页](https://github.com/Roylyl/roylyl.github.io/tree/main/music)
-- 迷你播放器可左右滑动切歌，点按进入全屏播放。全屏页提供封面、同步歌词、播放模式、队列和定时关闭。「下一首播放」按添加顺序插入待播队列。
-- 可下载单曲、专辑或歌单。「已下载曲目」里的「下载全部曲目」同时加入对应歌词和封面。「边听边存」默认开启，歌曲完整缓存后自动移入已下载列表。「管理缓存」可查看和清理音频、歌词与封面，也可单独补下载歌词或封面。
-- 「正在下载」逐项显示进度和速度。可同时下载1至5项，任务进行时可继续添加，也可优先下载、移除单项、暂停或清空队列。Android使用三点菜单，iOS使用列表滑动操作。
-- iPhone和iPad可在锁屏与控制中心播放、暂停、切歌和拖动进度。iOS26与iPadOS26开始使用Liquid Glass控件，iPad版按窗口宽度调整导航、列表和全屏播放页。
-
-## 代理
-
-|模式|哪些流量走代理|
-|---|---|
-|默认|由当前订阅或配置决定分流和代理组。|
-|规则|按Roylyl规则分流。|
-|音乐|仅代理RoyTools中匹配音乐域名的曲库、音频、歌词和封面请求。|
-|AI|使用AIforHK的AI域名和IP规则分流，未匹配流量直连。|
-|全局|交给RoyTools的流量全部走代理。|
-|直连|交给RoyTools的流量直接连接。|
-
-在「规则」「音乐」「AI」模式下，需要代理的流量仍按订阅规则使用对应的代理组和组内节点。订阅未给这类流量分配代理出口时，使用备用出口。「全局」使用在节点页选择的出口，也可自动选用可用代理。
-
-- 「配置」支持编辑、删除以及单独或批量更新订阅。
-- 「代理节点」支持选代理组、切换组内节点和单独或批量测速。「默认」模式可点「恢复服务商默认」，清除当前配置的手动选择。
-- 「局域网共享」可设置固定端口，并显示可复制的HTTP和SOCKS5地址。使用同一Wi-Fi或iPhone个人热点时，在客户端填入对应地址和端口。
-
-Android、iOS和macOS均可在代理首页检查规则更新。规则、音乐和AI模式共用仓库发布的分流数据，更新会保留已选节点，离线时使用本地规则。规则版本独立于应用版本。[规则清单](routing-version.json) · [规则数据](routing-rules.json) · [更新说明](docs/ROUTING_RULES.md)
+- 系统代理适用于遵循macOS代理设置的应用。2.3.3新增TUN，通过虚拟网卡接管流量。两种方式共用后台服务，首次连接按提示授权，可在「设置→权限」查看服务状态。[Mac使用指南](macos/README.md)
+- 2.3.3新增刘海面板。在侧栏打开「刘海」后，将指针移到屏幕顶部即可展开播放器，查看封面、进度与电池状态。允许辅助功能后，可在刘海中调节音量和内建屏幕亮度。
+- 菜单栏可启停代理、播放或暂停、打开收藏歌单和显示主窗口。2.3.3起，字标用白色、黄色、红色分别表示未连接、系统代理和TUN。程序坞里的「退出」会转入后台并隐藏程序坞图标，要结束应用请选择菜单栏的「退出RoyTools」。
+- 「设置→登录时启动」可分别开启刘海和代理，两项默认关闭。登录时静默启动，只显示菜单栏图标。「设置→日志记录与导出」可查看或导出音乐、代理和应用日志。
 
 ## Android专属功能
 
 ### 通知转发
 
-打开「通知转发→转发设置」，将Android通知发到Telegram。在Telegram中联系@BotFather，发送`/newbot`创建机器人。进入与新机器人的会话，点击「开始」并发送一句话，然后在RoyTools填入Bot Token、获取Chat ID、授予通知使用权并发送测试消息。
+在Telegram联系@BotFather，用`/newbot`创建机器人，打开与机器人的对话并发送一条消息。然后在「通知转发→转发设置」填入Bot Token，获取Chat ID，授予通知使用权并发送测试消息。
 
-RoyTools会过滤重复、常驻和分组摘要等通知。待发任务断网后会重试，超过24小时则过期。Chat入口可与配置的会话双向收发文字、图片、视频和文件，也支持从系统分享菜单导入。聊天记录保存在本机，可在「转发设置→数据管理」清理。[隐私说明](PRIVACY_POLICY.md)
+RoyTools会过滤重复、常驻和分组摘要通知，断网后重试待发消息，超过24小时的任务会过期。Chat入口支持与配置的会话双向收发文字、图片、视频和文件。聊天记录保存在本机，可在「转发设置→数据管理」清理。[隐私说明](PRIVACY_POLICY.md)
 
-### Android刷新率
+### 刷新率控制
 
-刷新率总开关默认关闭。开启后可在「自适应」「低刷新率」「高刷新率」之间切换。自适应模式在触控时升频，达到所设静置时间后降频。低、高档的可用刷新率由设备和系统决定。
+手机连接Wi-Fi、开启开发者选项并允许RoyTools发送通知后，打开刷新率总开关，按「配置辅助服务→打开无线调试」进入系统设置。选择「使用配对码配对设备」，在RoyTools通知中输入6位配对码。若需手动填写连接端口，请使用系统「无线调试」首页显示的端口。
 
-1. 手机连上Wi-Fi并开启开发者选项。允许RoyTools通知，在刷新率页打开总开关，点「配置辅助服务→打开无线调试」。
-2. 在系统设置开启无线调试，选择「使用配对码配对设备」。保持窗口打开，在RoyTools的配对码通知中输入6位配对码。
-3. 配对后RoyTools会尝试自动连接。若提示填写端口，使用系统「无线调试」首页上的连接端口。回到RoyTools，看到「辅助服务运行中」即可选择模式。
+页面显示「辅助服务运行中」后，即可选择自适应、低刷新率或高刷新率。自适应模式在触控时升频、静置后降频，可用档位取决于设备。
 
-## 小组件与设置
+## 移动端小组件
 
-双端桌面小组件可启停代理、切换代理模式、播放、暂停和切歌。iOS18及以上可在控制中心添加代理开关。「关于RoyTools」可按模块查看、导出和清空日志。反馈问题时，请注明应用版本、系统版本和复现步骤，并隐去日志中的订阅和节点凭据。[提交问题](https://github.com/Roylyl/RoyTools/issues)
+Android和iOS完整版可通过桌面小组件启停代理、切换代理模式和控制播放。iOS18及以上还可在控制中心添加代理开关。
 
 ## 从源码构建
 
-仓库包含[Android工程](android/)、[iOS工程](ios/)及[macOS构建](macos/)。发行安装包和本地签名文件保存在仓库外。各版本改动见[更新日志](CHANGELOG.md)。
-
-### Android构建
-
-准备JDK21和Android SDK35，配置[发行签名](docs/BUILDING.md#release签名)，在仓库根目录构建发行包：
-
-```bash
-bash android/gradlew -p android :app:assembleMetaRelease
-```
-
-Release APK输出到`android/app/build/outputs/apk/meta/release/`。首次构建会准备GeoData。[跨平台构建说明](docs/BUILDING.md)包含Windows入口、发行签名、离线构建输入和Mihomo核心重建方式。
-
-### iOS构建
-
-准备macOS、Xcode26或更新版本及Go1.26.10。在仓库根目录构建Mihomo核心、准备GeoData，再用Xcode打开工程。
-
-```bash
-bash ios/scripts/build-engine.sh
-bash ios/scripts/fetch-geodata.sh
-open ios/RoyTools.xcodeproj
-```
+| 平台 | 从仓库根目录开始 | 指南 |
+| --- | --- | --- |
+| Android | 准备JDK21、Android SDK35并配置发行签名，运行`bash android/gradlew -p android :app:assembleMetaRelease`。 | [发行签名与构建](docs/BUILDING.md#release签名) · [Windows及离线构建](docs/BUILDING.md) |
+| iPhone、iPad | 准备Xcode26或更新版本，在构建Mihomo核心并准备GeoData后，打开`ios/RoyTools.xcodeproj`。 | [Xcode构建与签名](ios/README.md) |
+| Mac | 在Apple芯片Mac上运行`bash macos/build-core.sh`，再运行`bash macos/build-app.sh --helper macos/build/RoyToolsMacCore --dmg`。DMG输出到`macos/build/`。 | [构建、发行签名与公证](macos/README.md#构建) |
 
 ## 来源与许可
 
-RoyTools的代理功能基于Clash-Meta-Plus、[ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid)和[Mihomo](https://github.com/MetaCubeX/mihomo)。Android刷新率模块使用[Adaptive-Hz](https://github.com/mahmutaunal/Adaptive-Hz)、[Shizuku](https://github.com/RikkaApps/Shizuku)及[Shizuku-API](https://github.com/RikkaApps/Shizuku-API)。通知转发参考[sms-telebot](https://github.com/teslor/sms-telebot)与[NotificationForwarder](https://github.com/ItsAzni/NotificationForwarder)，界面设计参考[ASRtestII](https://github.com/Roylyl/ASRtestII)。
+RoyTools的代理功能基于Clash-Meta-Plus、ClashMetaForAndroid和Mihomo。Android刷新率模块使用Adaptive-Hz和Shizuku，通知转发参考sms-telebot与NotificationForwarder。Mac刘海面板沿用Boring Notch的播放器和提示条，并通过MediaRemoteAdapter接入系统媒体。[上游来源](docs/UPSTREAM.md) · [第三方组件与许可](THIRD_PARTY.md)
 
-项目以[GNU GPLv3](LICENSE)分发，上游组件保留各自的版权和许可。歌曲、歌词和专辑封面适用各自的权利条件。[上游来源](docs/UPSTREAM.md) · [第三方许可与媒体说明](THIRD_PARTY.md) · [版权声明](NOTICE) · [贡献指南](CONTRIBUTING.md)
+项目以GNU GPLv3分发。上游组件保留各自的版权与许可，歌曲、歌词和专辑封面适用各自的权利条件。[许可证](LICENSE) · [版权声明](NOTICE) · [贡献指南](CONTRIBUTING.md)

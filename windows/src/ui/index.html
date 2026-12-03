@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>RoyTools</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="titlebar">RoyTools</header>
+  <div class="window">
+    <nav aria-label="主导航">
+      <a href="#proxy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>代理</a>
+      <a href="#music"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 17V6l12-3v12M8 9l12-3"/><ellipse cx="5.5" cy="18" rx="2.5" ry="2"/><ellipse cx="17.5" cy="16" rx="2.5" ry="2"/></svg>音乐</a>
+      <a href="#settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.7 2.4-2 .9L5 5.5 3 9l1.8 1.6v2.8L3 15l2 3.5 2.3-.8 2 .9.7 2.4h4l.7-2.4 2-.9 2.3.8 2-3.5-1.8-1.6v-2.8L21 9l-2-3.5-2.3.8-2-.9L14 3Z"/><circle cx="12" cy="12" r="3"/></svg>设置</a>
+      <a href="#about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.3"/></svg>关于</a>
+    </nav>
+    <main>
+      <section id="music" hidden>
+        <h1>音乐</h1>
+        <div class="tiles">
+          <a href="#songs">全部歌曲</a>
+          <a href="#albums">专辑</a>
+          <a href="#playlists">歌单</a>
+          <a href="#library">设置</a>
+        </div>
+        <p class="caption">当前可浏览内置曲库。播放和下载将在Windows播放器接入后开放。</p>
+      </section>
+      <section id="browser" hidden>
+        <a class="back" id="back" href="#music">返回音乐</a>
+        <h1 id="browser-heading" tabindex="-1"></h1>
+        <input id="query" type="search" aria-label="搜索曲库" placeholder="搜索歌曲、歌手或专辑" autocomplete="off">
+        <p id="result-count" class="caption" role="status"></p>
+        <ul id="results" class="card"></ul>
+      </section>
+      <section id="library" hidden>
+        <a class="back" href="#music">返回音乐</a>
+        <h1>音乐设置</h1>
+        <h2>曲库</h2>
+        <dl class="card"><div><dt>内置曲库版本</dt><dd id="catalog-version">正在读取…</dd></div></dl>
+      </section>
+      <section id="proxy" hidden>
+        <h1>代理</h1>
+        <h2>代理状态</h2>
+        <p class="card message">Windows代理服务尚未接入。</p>
+      </section>
+      <section id="settings" hidden>
+        <h1>设置</h1>
+        <h2>权限与登录时启动</h2>
+        <p class="card message">代理服务授权和登录自启动尚未接入。</p>
+      </section>
+      <section id="about" hidden>
+        <h1>关于</h1>
+        <h2>应用信息</h2>
+        <dl class="card"><div><dt>应用版本</dt><dd id="app-version">正在读取…</dd></div></dl>
+        <h2>外观</h2>
+        <div class="card row"><label for="theme">主题</label>
+          <select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

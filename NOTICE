@@ -1,5 +1,11 @@
 3th-party software licenses
 
+Boring Notch (TheBoredTeam and contributors)
+https://github.com/TheBoredTeam/boring.notch
+The macOS notch incorporates the upstream notch outline, music player,
+battery view, and plug and bolt artwork. Boring Notch is licensed under
+the GNU General Public License, version 3 (see LICENSE).
+
  * Clash
 ==========================================================================
                     GNU GENERAL PUBLIC LICENSE

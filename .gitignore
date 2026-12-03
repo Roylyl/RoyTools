@@ -1,7 +1,9 @@
+# Gradle and macOS build outputs
+build/
+
 # Android build state
 .gradle/
 .kotlin/
-build/
 .cxx/
 .externalNativeBuild/
 cmake-build-*/
@@ -39,10 +41,13 @@ local.properties
 
 # Signing and credentials
 signing.properties
+RoyTools-Android-签名密钥.zip
+RoyTools-Android-签名密钥/
 *.keystore
 *.jks
 *.p12
 *.pfx
+*.p8
 *.key
 *.pem
 *.mobileprovision
