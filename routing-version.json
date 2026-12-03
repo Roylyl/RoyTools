@@ -1,8 +1,8 @@
 {
-  "version": "3.1.5",
-  "bytes": 1897322,
-  "sha256": "dd665e2ff97e2dc79ad62f2048add369b953305a097b37736ef45c51b4d225b9",
-  "notes": "AI与规则更新至3.1.5；保留源规则顺序，AI未匹配流量直连，沿用当前所选节点。",
+  "version": "3.2.0",
+  "bytes": 1898030,
+  "sha256": "83a9e1de68e39716734945cb751ad4b929e6f5ca1d62f76d3804bfbfacd1fb1f",
+  "notes": "AI与规则更新至3.2.0；保留源规则顺序，AI未匹配流量直连，沿用当前所选节点。",
   "music": {
     "domainSuffixes": [
       "roylyl.github.io",

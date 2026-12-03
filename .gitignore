@@ -1,4 +1,4 @@
-# Gradle and macOS build outputs
+# Shared build outputs, including Windows native helpers and installer staging
 build/
 
 # Android build state
@@ -191,7 +191,14 @@ Desktop.ini
 # Personal proxy exports, including files copied into nested folders
 **/Roylyl-*.yaml
 **/Roylyl-*.yml
+**/Roylyl-*.conf
+**/AIforHK-*.yaml
+**/AIforHK-*.yml
+**/AIforHK-*.conf
 **/roylyl-verge-*/providers/
+*.local.yaml
+*.local.yml
+*.local.conf
 
 # Required build inputs and public source fixtures
 !/android/gradle/wrapper/gradle-wrapper.jar
@@ -201,3 +208,23 @@ Desktop.ini
 # Public example.org TLS fixtures used by the Mihomo tests
 !/android/core/src/foss/golang/clash/test/config/example.org-key.pem
 !/android/core/src/foss/golang/clash/test/config/example.org.pem
+
+# Windows generated binaries and local tool caches
+/windows/runtime/
+/windows/.cache/
+/windows/.npm/
+/windows/.gocache/
+/windows/native/bin/
+/windows/native/obj/
+/windows/out/
+/windows/dist/
+/windows/**/*.tmp
+
+# Windows installer copies and local application data
+/RoyTools-*-Setup.exe
+/windows/RoyTools-*-Setup.exe
+**/proxy/preferences.json
+**/proxy/preferences-damaged-*.json
+**/proxy/wininet-lease.json
+**/proxy/routing-cache.json
+**/music/library-state.json

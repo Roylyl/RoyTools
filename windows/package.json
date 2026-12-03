@@ -3,16 +3,23 @@
   "productName": "RoyTools",
   "version": "2.3.3",
   "private": true,
+  "description": "音乐与Mihomo代理",
+  "author": "Roylyl",
   "license": "GPL-3.0-only",
   "main": "src/main.cjs",
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "prestart": "node node_modules/electron/install.js",
-    "start": "electron ."
+    "prestart": "node node_modules/electron/install.js && npm run build:media",
+    "start": "electron .",
+    "build:media": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-media.ps1",
+    "build:proxy": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File proxy/build.ps1",
+    "test": "node --test tests/*.test.cjs",
+    "dist": "pwsh -NoProfile -NonInteractive -File scripts/build-installer.ps1"
   },
   "devDependencies": {
-    "electron": "42.11.10"
+    "electron": "42.11.10",
+    "electron-builder": "26.15.3"
   }
 }

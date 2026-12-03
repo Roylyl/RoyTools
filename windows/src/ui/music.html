@@ -1,0 +1,72 @@
+<section id="music" class="music-page" hidden>
+  <h1>音乐</h1>
+  <div id="music-tiles" class="music-tiles"></div>
+</section>
+<section id="browser" class="music-page" hidden>
+  <a id="music-back" class="back" href="#music">返回音乐</a>
+  <h1 id="browser-heading"></h1>
+  <div id="collection-header"></div>
+  <div class="music-filters">
+    <button id="clear-filters" type="button">清空筛选</button>
+    <input id="query" type="search" aria-label="搜索曲库" placeholder="搜索歌曲、歌手或专辑" autocomplete="off">
+    <div id="filter-details" class="filter-grid">
+      <label>歌手<select id="filter-artist"></select></label>
+      <label>方向<select id="filter-direction"><option value="asc">升序</option><option value="desc">降序</option></select></label>
+      <label>第一顺序<select id="filter-sort"></select></label>
+      <label>第二顺序<select id="filter-secondary"></select></label>
+    </div>
+  </div>
+  <p id="result-count" role="status" class="caption"></p>
+  <ul id="results" class="music-results"></ul>
+  <div id="list-jumps" hidden><button data-music="top" title="回到顶部" aria-label="回到顶部"></button><button data-music="locate" title="定位当前曲目" aria-label="定位当前曲目"></button></div>
+</section>
+<section id="library" class="music-page" hidden>
+  <a href="#music" class="back">返回音乐</a><h1>音乐设置</h1>
+  <h2>播放</h2><div class="music-card">
+    <label class="music-setting">全屏播放时保持亮屏<input id="keep-screen" class="music-switch" type="checkbox"></label>
+    <label class="music-setting">预加载下一首<input id="preload-next" class="music-switch" type="checkbox"></label>
+    <label class="music-setting">边听边存<input id="save-listening" class="music-switch" type="checkbox"></label>
+  </div>
+  <h2>下载与缓存</h2><div class="music-card">
+    <a class="music-setting" href="#downloads">正在下载<span id="download-count"></span></a>
+    <a class="music-setting" href="#downloaded">已下载曲目<span id="saved-count"></span></a>
+    <a class="music-setting" href="#cache">管理缓存<span id="cache-size"></span></a>
+  </div>
+  <h2>曲库</h2><div class="music-card">
+    <div class="music-setting">当前版本<span id="catalog-version"></span></div>
+    <div class="music-setting"><button id="refresh-music">检查曲库更新</button><span id="catalog-status" role="status"></span></div>
+  </div>
+</section>
+<section id="cache" class="music-page" hidden><a href="#library" class="back">返回音乐设置</a><h1>管理缓存</h1><div id="cache-controls"></div></section>
+<section id="downloads" class="music-page" hidden><a href="#library" class="back">返回音乐设置</a><h1>正在下载</h1>
+  <div class="music-card"><label class="music-setting">同时下载数<select id="download-limit"></select></label>
+    <div class="music-actions"><button data-music="download-all">下载全部歌曲</button><button id="pause-downloads">暂停全部</button><button id="clear-download-queue">清空下载队列</button></div>
+  </div><h2>下载队列</h2><ul id="download-tasks" class="music-results"></ul>
+  <section id="download-results" hidden><h2>下载结果</h2><div class="music-card"></div></section>
+</section>
+<section id="now" class="music-page" aria-label="正在播放" tabindex="-1" hidden>
+  <header class="now-header"><button data-music="close-player" aria-label="退出全屏播放" title="退出全屏播放"></button><h1>正在播放</h1><button data-music="current-menu" aria-label="更多播放选项" title="更多播放选项"></button></header>
+  <div class="playing-layout">
+    <div class="playing-art"><img id="playing-cover" alt=""></div>
+    <div class="playing-right">
+      <div id="playing-info" class="playing-info"><h2 id="playing-title"></h2><button id="playing-album" class="music-link"></button><button id="playing-artist" class="music-link"></button><button id="playing-favorite" type="button" aria-label="收藏" aria-pressed="false"></button></div>
+      <div class="lyrics-panel">
+        <div id="lyrics-scroll" tabindex="0" aria-label="歌词"></div>
+        <button type="button" id="lyrics-follow" hidden>跟随播放</button>
+      </div>
+    </div>
+  </div>
+  <div class="playing-controls">
+    <label class="seek-label" for="music-seek">播放进度</label><input id="music-seek" type="range" min="0" max="1" step="0.1" value="0">
+    <div class="music-times"><span id="current-time">0:00</span><span id="total-time">0:00</span></div>
+    <div class="transport"><button data-music="mode" aria-label="播放顺序"></button><button data-music="previous" aria-label="上一首"></button><button data-music="toggle" aria-label="播放"></button><button data-music="next" aria-label="下一首"></button><button data-music="queue" aria-label="播放队列"></button></div>
+    <div id="playback-status" role="status" class="caption"></div>
+  </div>
+</section>
+<aside id="mini-player" aria-label="迷你播放器" hidden>
+  <button data-music="open-player" class="mini-track"><span class="mini-art"><img id="mini-cover" alt=""></span><span class="mini-info"><strong id="mini-title"></strong><small id="mini-detail"></small></span></button>
+  <button data-music="toggle" aria-label="播放"></button><button data-music="queue" aria-label="播放队列"></button>
+</aside>
+<dialog id="music-dialog" aria-labelledby="music-dialog-title"><div class="music-dialog-head"><h2 id="music-dialog-title" tabindex="-1" autofocus></h2><button data-music="close-dialog" aria-label="关闭"></button></div><div id="music-dialog-content"></div></dialog>
+<div id="music-toast" role="status" hidden></div>
+<audio id="music-audio" preload="none"></audio>

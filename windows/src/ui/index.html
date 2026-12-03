@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' roy-media:; media-src roy-media:; connect-src 'self' roy-media:; base-uri 'none'; form-action 'none'">
   <title>RoyTools</title>
   <link rel="stylesheet" href="style.css">
-  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="music.css"><script defer src="dialogs.js"></script><script defer src="music-player.js"></script><script defer src="app.js"></script><script defer src="shell.js"></script>
 </head>
 <body>
   <header class="titlebar">RoyTools</header>
@@ -18,49 +18,7 @@
       <a href="#about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.3"/></svg>关于</a>
     </nav>
     <main>
-      <section id="music" hidden>
-        <h1>音乐</h1>
-        <div class="tiles">
-          <a href="#songs">全部歌曲</a>
-          <a href="#albums">专辑</a>
-          <a href="#playlists">歌单</a>
-          <a href="#library">设置</a>
-        </div>
-        <p class="caption">当前可浏览内置曲库。播放和下载将在Windows播放器接入后开放。</p>
-      </section>
-      <section id="browser" hidden>
-        <a class="back" id="back" href="#music">返回音乐</a>
-        <h1 id="browser-heading" tabindex="-1"></h1>
-        <input id="query" type="search" aria-label="搜索曲库" placeholder="搜索歌曲、歌手或专辑" autocomplete="off">
-        <p id="result-count" class="caption" role="status"></p>
-        <ul id="results" class="card"></ul>
-      </section>
-      <section id="library" hidden>
-        <a class="back" href="#music">返回音乐</a>
-        <h1>音乐设置</h1>
-        <h2>曲库</h2>
-        <dl class="card"><div><dt>内置曲库版本</dt><dd id="catalog-version">正在读取…</dd></div></dl>
-      </section>
-      <section id="proxy" hidden>
-        <h1>代理</h1>
-        <h2>代理状态</h2>
-        <p class="card message">Windows代理服务尚未接入。</p>
-      </section>
-      <section id="settings" hidden>
-        <h1>设置</h1>
-        <h2>权限与登录时启动</h2>
-        <p class="card message">代理服务授权和登录自启动尚未接入。</p>
-      </section>
-      <section id="about" hidden>
-        <h1>关于</h1>
-        <h2>应用信息</h2>
-        <dl class="card"><div><dt>应用版本</dt><dd id="app-version">正在读取…</dd></div></dl>
-        <h2>外观</h2>
-        <div class="card row"><label for="theme">主题</label>
-          <select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
-        </div>
-      </section>
-    </main>
+      <!--MUSIC--><section id="proxy" hidden></section><section id="settings" hidden></section><section id="about" hidden></section></main>
   </div>
-</body>
+<dialog id="desktop-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title"></h2><div class="dialog-content"></div><div class="actions"><button type="button" id="dialog-cancel">取消</button><button value="ok" id="dialog-ok" class="primary">确定</button></div></form></dialog><div id="desktop-status" role="status" hidden></div></body>
 </html>

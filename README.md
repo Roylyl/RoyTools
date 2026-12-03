@@ -4,20 +4,21 @@
 
 <h1 align="center">RoyTools</h1>
 
-<p align="center">在Android、iPhone、iPad和Mac上听歌、离线下载，用Mihomo管理代理与分流。</p>
+<p align="center">在Android、iPhone、iPad、Mac和Windows上听歌、离线下载，用Mihomo管理代理与分流。</p>
 
 <p align="center">
   <a href="https://github.com/Roylyl/RoyTools/releases/latest"><img src="https://img.shields.io/github/v/release/Roylyl/RoyTools?style=flat-square&amp;display_name=tag&amp;label=%E5%B7%B2%E5%8F%91%E8%A1%8C&amp;color=007AFF" alt="最新公开发行版本"></a>
   <a href="#下载与安装"><img src="https://img.shields.io/badge/Android-12%2B-007AFF?style=flat-square" alt="Android12及以上"></a>
   <a href="#下载与安装"><img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-17%2B-555555?style=flat-square" alt="iOS与iPadOS17及以上"></a>
   <a href="#下载与安装"><img src="https://img.shields.io/badge/macOS-14%2B-007AFF?style=flat-square" alt="macOS14及以上，Apple芯片"></a>
+  <a href="windows/README.md"><img src="https://img.shields.io/badge/Windows-x64-555555?style=flat-square" alt="Windows x64使用与构建指南"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Roylyl/RoyTools?style=flat-square&amp;label=%E8%AE%B8%E5%8F%AF&amp;color=555555" alt="开源许可证"></a>
   <a href="https://github.com/Roylyl/RoyTools/releases"><img src="https://img.shields.io/github/downloads/Roylyl/RoyTools/total?style=flat-square&amp;label=%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&amp;color=007AFF" alt="发行附件累计下载量"></a>
   <a href="https://github.com/Roylyl/RoyTools/stargazers"><img src="https://img.shields.io/github/stars/Roylyl/RoyTools?style=flat-square&amp;label=Stars&amp;color=555555" alt="GitHub Stars"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Roylyl/RoyTools/releases/latest">下载Android与Mac版</a> · <a href="ios/README.md">安装iPhone与iPad版</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#从源码构建">源码构建</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
+  <a href="https://github.com/Roylyl/RoyTools/releases/latest">下载Android与Mac版</a> · <a href="ios/README.md">安装iPhone与iPad版</a> · <a href="windows/README.md">Windows版指南</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#从源码构建">源码构建</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
 </p>
 
 ## 下载与安装
@@ -26,6 +27,7 @@
 | --- | --- | --- |
 | Android | Android12及以上，arm64-v8a | 从[发行页](https://github.com/Roylyl/RoyTools/releases/latest)下载`RoyTools-版本号.apk`并安装。同签名旧版可直接覆盖更新。 |
 | Mac | macOS14及以上，Apple芯片 | 从[发行页](https://github.com/Roylyl/RoyTools/releases/latest)下载`RoyTools-版本号-macOS-arm64.dmg`，将RoyTools拖入「应用程序」，再从那里打开。 |
+| Windows | Windows x64 | [从源码构建](windows/README.md#从源码构建)生成`RoyTools-<版本>-x64-Setup.exe`。安装时按Windows提示授权，首次默认选中「所有用户」。 |
 | iPhone、iPad | iOS17或iPadOS17及以上 | 用Mac上的Xcode构建安装。完整版需要签名团队支持Packet Tunnel和App Groups。免费开发者账户可安装无VPN的「RoyTools Beta」，使用音乐播放与下载。[完整版安装](ios/README.md) · [免费账户安装](ios/iOS免费开发者无VPN版本安装方法.md) |
 
 ## 快速开始
@@ -65,6 +67,12 @@
 - 菜单栏可启停代理、播放或暂停、打开收藏歌单和显示主窗口。2.3.3起，字标用白色、黄色、红色分别表示未连接、系统代理和TUN。程序坞里的「退出」会转入后台并隐藏程序坞图标，要结束应用请选择菜单栏的「退出RoyTools」。
 - 「设置→登录时启动」可分别开启刘海和代理，两项默认关闭。登录时静默启动，只显示菜单栏图标。「设置→日志记录与导出」可查看或导出音乐、代理和应用日志。
 
+## Windows桌面功能
+
+- 音乐支持迷你播放器、同步歌词、播放队列和离线下载。可用Windows系统媒体控件切歌，也可从Windows共享面板发送歌曲链接。
+- Mihomo支持系统代理和TUN两种接管方式，提供六档分流、代理组选择、节点测速、规则更新和局域网共享。TUN使用名为「RoyTools」的虚拟网卡，首次使用可在「设置→代理后台服务」点击「授权或修复」。安装包内置Mihomo地理库。
+- 关闭窗口后，音乐和代理可在后台继续运行。托盘可切换代理、控制播放、打开收藏歌单和退出应用。代理自启动默认关闭，启用后登录Windows时静默进入托盘。[Windows使用与构建指南](windows/README.md)
+
 ## Android专属功能
 
 ### 通知转发
@@ -90,6 +98,7 @@ Android和iOS完整版可通过桌面小组件启停代理、切换代理模式�
 | Android | 准备JDK21、Android SDK35并配置发行签名，运行`bash android/gradlew -p android :app:assembleMetaRelease`。 | [发行签名与构建](docs/BUILDING.md#release签名) · [Windows及离线构建](docs/BUILDING.md) |
 | iPhone、iPad | 准备Xcode26或更新版本，在构建Mihomo核心并准备GeoData后，打开`ios/RoyTools.xcodeproj`。 | [Xcode构建与签名](ios/README.md) |
 | Mac | 在Apple芯片Mac上运行`bash macos/build-core.sh`，再运行`bash macos/build-app.sh --helper macos/build/RoyToolsMacCore --dmg`。DMG输出到`macos/build/`。 | [构建、发行签名与公证](macos/README.md#构建) |
+| Windows | 准备Node.js22.12.0及以上、npm、Go1.26和PowerShell7。进入`windows/`后依次运行`npm.cmd ci`和`npm.cmd run dist`。安装包输出到`windows/build/installer/`。 | [构建安装包与直接启动](windows/README.md#从源码构建) · [Windows代理实现](windows/PROXY.md) |
 
 ## 来源与许可
 

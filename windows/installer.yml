@@ -1,0 +1,61 @@
+appId: io.github.roylyl.roytools
+productName: RoyTools
+electronDist: node_modules/electron/dist
+asar: false
+npmRebuild: false
+electronLanguages:
+  - zh-CN
+  - zh-TW
+  - en-US
+directories:
+  output: build/installer
+files:
+  - package.json
+  - src/**
+  - proxy/install.ps1
+  - runtime/RoyTools-Core.exe
+  - build/native/RoyTools.Media.exe
+  - build/native/RoyTools.Share.exe
+extraResources:
+  - from: ../RoyTools-icon.png
+    to: RoyTools-icon.png
+  - from: ../LICENSE
+    to: LICENSE
+  - from: ../NOTICE
+    to: NOTICE
+  - from: NOTICE.md
+    to: windows/NOTICE.md
+  - from: ../routing-version.json
+    to: routing-version.json
+  - from: ../routing-rules.json
+    to: routing-rules.json
+  - from: build/GeoData
+    to: GeoData
+    filter:
+      - geoip.metadb
+      - geoip.dat
+      - geosite.dat
+      - ASN.mmdb
+  - from: ../android/app/src/main/assets/music/data
+    to: android/app/src/main/assets/music/data
+    filter:
+      - catalog.json
+      - share-pages.json
+win:
+  target: nsis
+  icon: build/installer-assets/RoyTools.ico
+  signExecutable: false
+nsis:
+  oneClick: false
+  perMachine: false
+  selectPerMachineByDefault: true
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  packElevateHelper: false
+  runAfterFinish: false
+  differentialPackage: false
+  artifactName: RoyTools-${version}-x64-Setup.exe
+  installerIcon: build/installer-assets/RoyTools.ico
+  uninstallerIcon: build/installer-assets/RoyTools.ico
+  include: scripts/installer.nsh

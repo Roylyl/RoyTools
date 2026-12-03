@@ -17,6 +17,9 @@
 |[ASRtestII](https://github.com/Roylyl/ASRtestII)|用户指定的配色、页面布局、圆角、控件及品牌排版参考|本地参考工程及[公开许可证](https://github.com/Roylyl/ASRtestII/blob/main/LICENSE)均为Apache-2.0。[完整副本](docs/licenses/ASRtestII-Apache-2.0.txt)。参考不表示引入其ASR模型、音频或全部依赖。|
 |[Boring Notch](https://github.com/TheBoredTeam/boring.notch)|macOS刘海轮廓及展开布局、播放器、电池视图和插头与闪电图像|GPL-3.0，原项目由TheBoredTeam维护。|
 |[MediaRemoteAdapter v0.7.1](https://github.com/ungive/mediaremote-adapter/releases/tag/v0.7.1)|macOS系统「正在播放」数据和媒体控制适配器|BSD-3-Clause，Copyright(c)2025 Jonas van den Berg and contributors。[完整许可证](macos/Notch/MediaRemoteAdapter/LICENSE)|
+|[Clash Verge Rev v2.5.10](https://github.com/clash-verge-rev/clash-verge-rev/tree/v2.5.10)|Windows端WinINet接管、服务生命周期与TUN配合方式的技术参考|具体上游文件与固定版本见[Windows代理移植说明](windows/PROXY.md)。|
+|[sing-tun v0.4.22](https://github.com/MetaCubeX/sing-tun/tree/v0.4.22)|Windows虚拟网卡与路由，使用上游内嵌的Wintun 0.14.1|sing-tun采用GPL-3.0-or-later。[sing-tun许可](https://github.com/MetaCubeX/sing-tun/blob/v0.4.22/LICENSE) · [Wintun官方与二进制分发条款](https://www.wintun.net/)|
+|[go-winio](https://github.com/tailscale/go-winio/tree/c4f33415bf55)|Windows代理服务的受限命名管道|MIT，Copyright(c)2015 Microsoft。版本由[Go模块清单](ios/Engine/go.mod)固定。[上游许可证](https://github.com/tailscale/go-winio/blob/c4f33415bf55/LICENSE)|
 
 内置的MediaRemoteAdapter.framework来自上游v0.7.1源码，包含arm64和x86_64架构。在该版本源码根目录运行以下命令，即可构建同一部署目标的框架。
 
