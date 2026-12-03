@@ -15,14 +15,14 @@
 </p>
 
 <p align="center">
-  <a href="#安装与快速开始">快速开始</a> · <a href="#代理与分流">代理与分流</a> · <a href="#从源码构建">源码构建</a> · <a href="../README.md">项目首页</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
+  <a href="https://github.com/Roylyl/RoyTools/releases">下载Windows安装包</a> · <a href="#安装与快速开始">快速开始</a> · <a href="#代理与分流">代理与分流</a> · <a href="#从源码构建">源码构建</a> · <a href="../README.md">项目首页</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
 </p>
 
 ## 安装与快速开始
 
-适用于Windows x64。目前Windows版可按下文从源码构建安装包。其他平台的公开安装包见[GitHub发行页](https://github.com/Roylyl/RoyTools/releases)。
+Windows版从2.3.3起提供x64安装程序。在[GitHub发行页](https://github.com/Roylyl/RoyTools/releases)打开相应版本，在附件（Assets）中选择文件名以`-x64-Setup.exe`结尾的安装包。
 
-1. 打开`RoyTools-<版本>-x64-Setup.exe`，按Windows提示授权。首次安装默认选中「所有用户」，也可以选择「仅为我安装」。
+1. 运行`RoyTools-2.3.3-x64-Setup.exe`，按Windows提示授权。首次安装默认选中「所有用户」，也可以选择「仅为我安装」。
 2. 打开RoyTools，进入「音乐→全部歌曲」，选择曲目即可播放。点底部迷你播放器可打开全屏封面、同步歌词和播放控件。
 3. 需要代理时，进入「代理→配置」，选「添加订阅」导入自己的HTTPS订阅，或选「导入配置文件」导入本地Clash/Mihomo YAML。选好配置后返回代理首页，选择「系统代理」和「默认」模式，再打开代理开关。
 

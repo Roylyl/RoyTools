@@ -4,7 +4,7 @@
 
 <h1 align="center">RoyTools</h1>
 
-<p align="center">在Android、iPhone、iPad、Mac和Windows上听歌、离线下载，用Mihomo管理代理与分流。</p>
+<p align="center">在Windows、Mac、Android、iPhone和iPad上浏览Roylyl Music曲库、离线听歌，用Mihomo管理代理与分流。</p>
 
 <p align="center">
   <a href="https://github.com/Roylyl/RoyTools/releases/latest"><img src="https://img.shields.io/github/v/release/Roylyl/RoyTools?style=flat-square&amp;display_name=tag&amp;label=%E5%B7%B2%E5%8F%91%E8%A1%8C&amp;color=007AFF" alt="最新公开发行版本"></a>
@@ -18,30 +18,31 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Roylyl/RoyTools/releases/latest">下载Android与Mac版</a> · <a href="ios/README.md">安装iPhone与iPad版</a> · <a href="windows/README.md">Windows版指南</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#从源码构建">源码构建</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
+  <a href="https://github.com/Roylyl/RoyTools/releases">下载发行版</a> · <a href="#下载与安装">选择平台</a> · <a href="ios/README.md">安装iPhone与iPad版</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="#从源码构建">源码构建</a> · <a href="https://github.com/Roylyl/RoyTools/issues">问题反馈</a>
 </p>
 
 ## 下载与安装
 
-| 平台 | 运行要求 | 安装方式 |
+在[GitHub发行页](https://github.com/Roylyl/RoyTools/releases)打开对应版本，展开附件（Assets）。2.3.3首次提供Windows安装包。
+
+| 平台 | 运行要求 | 2.3.3安装方式 |
 | --- | --- | --- |
-| Android | Android12及以上，arm64-v8a | 从[发行页](https://github.com/Roylyl/RoyTools/releases/latest)下载`RoyTools-版本号.apk`并安装。同签名旧版可直接覆盖更新。 |
-| Mac | macOS14及以上，Apple芯片 | 从[发行页](https://github.com/Roylyl/RoyTools/releases/latest)下载`RoyTools-版本号-macOS-arm64.dmg`，将RoyTools拖入「应用程序」，再从那里打开。 |
-| Windows | Windows x64 | [从源码构建](windows/README.md#从源码构建)生成`RoyTools-<版本>-x64-Setup.exe`。安装时按Windows提示授权，首次默认选中「所有用户」。 |
-| iPhone、iPad | iOS17或iPadOS17及以上 | 用Mac上的Xcode构建安装。完整版需要签名团队支持Packet Tunnel和App Groups。免费开发者账户可安装无VPN的「RoyTools Beta」，使用音乐播放与下载。[完整版安装](ios/README.md) · [免费账户安装](ios/iOS免费开发者无VPN版本安装方法.md) |
+| Windows | x64电脑 | 运行`RoyTools-2.3.3-x64-Setup.exe`，可选择为所有用户或仅为当前用户安装。[Windows指南](windows/README.md) |
+| Mac | Apple芯片，macOS14及以上 | 打开`RoyTools-2.3.3-macOS-arm64.dmg`，将RoyTools拖入「应用程序」，从那里启动。[Mac指南](macos/README.md) |
+| Android | arm64-v8a，Android12及以上 | 安装`RoyTools-2.3.3.apk`。已安装同签名旧版的设备可覆盖更新。 |
+| iPhone、iPad | iOS17或iPadOS17及以上 | 通过Xcode从源码安装。完整版的VPN需要签名团队具备Packet Tunnel和App Groups能力。免费开发者账户可安装无VPN的「RoyTools Beta」用于听歌和下载。[完整版安装](ios/README.md) · [免费账户安装](ios/iOS免费开发者无VPN版本安装方法.md) |
 
 ## 快速开始
 
-- 从「音乐」开始听歌。打开「音乐→全部歌曲」，选一首开始播放，也可以从专辑或歌单进入。点迷你播放器查看封面、同步歌词和队列。
-- 需要同步歌单时，打开「音乐→设置→检查曲库更新」，获取Roylyl/Music的最新歌曲、歌单和分享页索引。平时启动应用读取本地目录，离线时也能浏览。[曲库仓库](https://github.com/Roylyl/Music) · [网页版播放器](https://roylyl.github.io/music/)
-- 第一次使用代理时，在「代理→配置」导入自己的HTTPS订阅或本地Clash/Mihomo配置文件，选中后返回代理首页，打开开关。Android和Apple移动端完整版首次连接时按系统提示允许VPN。Mac默认使用系统代理，2.3.3起也可选TUN。希望沿用服务商规则时，分流模式选「默认」。
+- 听歌时，打开「音乐→全部歌曲」搜索歌名、歌手或专辑，也可从歌单选曲。点底部迷你播放器查看同步歌词和播放队列。
+- 曲库平时读取本地目录。要获取新歌、歌单和分享页索引，点击「音乐→设置→检查曲库更新」。离线时仍可浏览上次保存的目录，播放已下载的歌曲。[曲库仓库](https://github.com/Roylyl/Music) · [网页版播放器](https://roylyl.github.io/music/)
+- 使用代理时，在「代理→配置」导入自己的HTTPS订阅或本地Clash/Mihomo配置文件，选中后返回代理首页。桌面端可先选「系统代理」，移动端完整版首次连接时按提示允许VPN。分流模式选「默认」即可沿用服务商规则。
 
 ## 音乐播放与下载
 
-- 按歌名、歌手或专辑搜索，浏览歌单和收藏。全屏播放器支持同步歌词、切换播放模式、调整队列和定时关闭。iPhone和iPad还可在锁屏与控制中心查看封面、切歌或拖动进度。
-- 单曲、专辑和歌单均可离线下载。「正在下载」显示每项进度与速度，可优先下载某一首、暂停或移除任务。打开「边听边存」后，完整缓存的歌曲会自动进入已下载列表。
-- 「管理缓存」可分别清理音频、歌词和封面，也可以给已下载的歌曲补齐歌词或封面。
-- 分享歌曲时，2.3.3起只发送链接。已发布分享页的歌曲会打开与网页版相同的专页。新歌在专页发布前可通过链接直接进入播放页。
+- 全屏播放器支持同步歌词、拖动进度、调整队列、下一首插播和定时关闭。Windows系统媒体控件以及iPhone、iPad的锁屏和控制中心可显示当前封面并控制播放。
+- 单曲、专辑和歌单均可离线下载。「正在下载」可查看进度与速度、调整顺序、暂停或移除任务。开启「边听边存」后，完整缓存的歌曲会自动加入已下载列表。
+- 分享歌曲只发送一条链接。已有独立分享页的歌曲会显示封面、歌名和歌手，新歌在专页发布前直接打开网页版播放页。
 
 ## 代理分流与节点
 
@@ -60,18 +61,19 @@
 
 「配置」支持编辑和批量更新订阅，「代理节点」支持单独或批量测速。需要给其他设备使用时，在「局域网共享」设置端口，将显示的HTTP或SOCKS5地址填到同一网络的设备上。分流规则可在代理首页独立更新。[规则更新说明](docs/ROUTING_RULES.md)
 
-## Mac桌面功能
+## 桌面端使用
 
-- 系统代理适用于遵循macOS代理设置的应用。2.3.3新增TUN，通过虚拟网卡接管流量。两种方式共用后台服务，首次连接按提示授权，可在「设置→权限」查看服务状态。[Mac使用指南](macos/README.md)
-- 2.3.3新增刘海面板。在侧栏打开「刘海」后，将指针移到屏幕顶部即可展开播放器，查看封面、进度与电池状态。允许辅助功能后，可在刘海中调节音量和内建屏幕亮度。
-- 菜单栏可启停代理、播放或暂停、打开收藏歌单和显示主窗口。2.3.3起，字标用白色、黄色、红色分别表示未连接、系统代理和TUN。程序坞里的「退出」会转入后台并隐藏程序坞图标，要结束应用请选择菜单栏的「退出RoyTools」。
-- 「设置→登录时启动」可分别开启刘海和代理，两项默认关闭。登录时静默启动，只显示菜单栏图标。「设置→日志记录与导出」可查看或导出音乐、代理和应用日志。
+Windows和Mac都支持系统代理与TUN。遵循系统代理设置的应用可选「系统代理」。需要通过虚拟网卡接管流量时选「TUN模式」。两端都可以从托盘或菜单栏启停代理、播放或暂停、打开收藏歌单和显示主窗口。
 
-## Windows桌面功能
+| 操作 | Windows | Mac |
+| --- | --- | --- |
+| 首次授权 | 系统代理使用当前用户设置。首次使用TUN，在「设置→代理后台服务」点「授权或修复」。 | 系统代理和TUN共用后台服务，首次连接时按提示授权。 |
+| 查看连接状态 | 托盘图标在未连接时使用原图，系统代理连接后为黄底，TUN连接后为红底。 | 菜单栏的RoyTools字标依次用白色、黄色、红色表示未连接、系统代理和TUN。 |
+| 转入后台与退出 | 关闭窗口后，播放和代理继续运行。从托盘选「退出RoyTools」可完全退出。 | 在程序坞选「退出」会转入后台并隐藏程序坞图标。从菜单栏选「退出RoyTools」可完全退出。 |
 
-- 音乐支持迷你播放器、同步歌词、播放队列和离线下载。可用Windows系统媒体控件切歌，也可从Windows共享面板发送歌曲链接。
-- Mihomo支持系统代理和TUN两种接管方式，提供六档分流、代理组选择、节点测速、规则更新和局域网共享。TUN使用名为「RoyTools」的虚拟网卡，首次使用可在「设置→代理后台服务」点击「授权或修复」。安装包内置Mihomo地理库。
-- 关闭窗口后，音乐和代理可在后台继续运行。托盘可切换代理、控制播放、打开收藏歌单和退出应用。代理自启动默认关闭，启用后登录Windows时静默进入托盘。[Windows使用与构建指南](windows/README.md)
+两端的代理登录自启动默认关闭，可在「设置」开启。启用后，登录时静默进入托盘或菜单栏。需要排查问题时，可从「设置→日志记录与导出」按音乐、代理、应用分类查看和导出日志。
+
+Mac另有刘海面板，可在侧栏的「刘海」中开启，单独设置登录自启动。鼠标悬停在屏幕顶部即可展开播放器，查看封面、进度和电池状态。授予辅助功能权限后，可用刘海进度条显示音量和内建屏幕亮度。
 
 ## Android专属功能
 
@@ -102,6 +104,6 @@ Android和iOS完整版可通过桌面小组件启停代理、切换代理模式�
 
 ## 来源与许可
 
-RoyTools的代理功能基于Clash-Meta-Plus、ClashMetaForAndroid和Mihomo。Android刷新率模块使用Adaptive-Hz和Shizuku，通知转发参考sms-telebot与NotificationForwarder。Mac刘海面板沿用Boring Notch的播放器和提示条，并通过MediaRemoteAdapter接入系统媒体。[上游来源](docs/UPSTREAM.md) · [第三方组件与许可](THIRD_PARTY.md)
+RoyTools的代理功能基于Clash-Meta-Plus、ClashMetaForAndroid和Mihomo。Android刷新率模块使用Adaptive-Hz和Shizuku，通知转发参考sms-telebot与NotificationForwarder。Mac刘海面板沿用Boring Notch的播放器和提示条，并通过MediaRemoteAdapter接入系统媒体。Windows版的界面和系统媒体控件参考WinPlay，代理接管参考Clash Verge Rev。[Windows组件许可](windows/NOTICE.md) · [上游来源](docs/UPSTREAM.md) · [第三方组件与许可](THIRD_PARTY.md)
 
 项目以GNU GPLv3分发。上游组件保留各自的版权与许可，歌曲、歌词和专辑封面适用各自的权利条件。[许可证](LICENSE) · [版权声明](NOTICE) · [贡献指南](CONTRIBUTING.md)
