@@ -982,16 +982,19 @@ private class MusicEngine(context: Context) {
             }
         }
 
-        @JavascriptInterface fun share(url: String, title: String) {
+        @JavascriptInterface fun share(url: String, title: String, description: String) {
             if (!trustedPage || url.length > 8192) return
             val page = generation
             val uri = Uri.parse(url)
-            if (uri.scheme !in setOf("https", "http")) return
+            if (uri.scheme != "https" || uri.host != "roylyl.github.io" || uri.userInfo != null) return
             main.post {
                 if (!trustedPage || page != generation) return@post
                 val activity = currentActivity() ?: return@post
+                val shareTitle = title.take(160)
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, title.take(160)).putExtra(Intent.EXTRA_TEXT, url)
+                    .putExtra(Intent.EXTRA_TITLE, shareTitle)
+                    .putExtra(Intent.EXTRA_SUBJECT, shareTitle)
+                    .putExtra(Intent.EXTRA_TEXT, "${description.take(500)}\n$url")
                 try { activity.startActivity(Intent.createChooser(send, "分享歌曲")) }
                 catch (_: android.content.ActivityNotFoundException) {
                     Toast.makeText(activity, "没有可分享的应用", Toast.LENGTH_SHORT).show()

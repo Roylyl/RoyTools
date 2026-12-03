@@ -18,7 +18,7 @@ rsync -a --exclude '/Engine/' --exclude 'xcuserdata/' ios/ "$stage_dir/ios/"
 cp LICENSE NOTICE routing-rules.json routing-version.json "$stage_dir/"
 catalog_dir=android/app/src/main/assets/music/data
 mkdir -p "$stage_dir/$catalog_dir"
-cp "$catalog_dir/catalog.json" "$stage_dir/$catalog_dir/"
+cp "$catalog_dir/"{catalog,share-pages}.json "$stage_dir/$catalog_dir/"
 printf '%s\n' "$stage_dir"
 ```
 
@@ -26,7 +26,7 @@ printf '%s\n' "$stage_dir"
 
 1. 打开`ios/RoyTools.xcodeproj`，在主目标`RoyTools`的Build Phases中移除Packet Tunnel和WidgetKit扩展的Target Dependencies及Embed App Extensions条目。确认`RoyTools`方案只构建主应用。无VPN测试版无需构建Mihomo核心或下载GeoData。
 2. 在主目标的Signing & Capabilities选择用户的Personal Team并启用Automatically manage signing。移除Network Extensions和App Groups，清空主目标Debug配置中的`Code Signing Entitlements`。保留Background Modes中的Audio。将主目标的Bundle Identifier设为上述无VPN包名。
-3. 在`ios/Config/App-Info.plist`将显示名改为「RoyTools无VPN」。如果已从入口移除小组件路由，也可删除用于小组件导航的`CFBundleURLTypes`。
+3. 在`ios/Config/App-Info.plist`将显示名改为「RoyTools Beta」。如果已从入口移除小组件路由，也可删除用于小组件导航的`CFBundleURLTypes`。
 4. 在`ios/RoyTools/RoyToolsApp.swift`只保留「音乐」和「设置」标签，移除小组件URL路由、VPN恢复及其前后台和小组件状态监听。保留音乐播放、应用日志和原有启动界面。部分视图的初始化参数仍依赖VPN控制器时，可保留该对象并跳过VPN启动流程。
 5. 在`Features/Settings/SettingsView.swift`及`Features/Settings/AboutRoyToolsView.swift`去掉VPN、代理核心、规则版本和代理日志入口，保留应用及音乐日志。将`SharedTunnel/RoyToolsDiagnosticLog.swift`的持久化目录指向主应用私有的Application Support。在`Features/Music/MusicWidgetPlayback.swift`跳过小组件状态发布，保留进程内同步、系统播放控件与后台音频。
 

@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const APP_VERSION='20261120-android-11', SHELL_VERSION='roylyl-music-shell-20261120-11';
+  const APP_VERSION='20261203-android-1', SHELL_VERSION='roylyl-music-shell-20261203-1';
   const ROOT = 'https://raw.githubusercontent.com/Roylyl/Music/main/';
   const $ = id => document.getElementById(id);
   const musicSelectTitles={artist:'歌手','sort-primary':'第一顺序','sort-secondary':'第二顺序','sort-direction':'方向'};
@@ -1054,9 +1054,10 @@
   }
   async function shareTrack(t,notify=message=>status(message)) {
     if (!t) return;
-    const link = `https://roylyl.github.io/music/?track=${encodeURIComponent(t.id)}&full=1`;
-    const data = {title:`${t.title} - ${t.artist}`,text:'来自Roylyl的私人音乐仓库。',url:link};
-    if(nativeCall('share',link,data.title))return;
+    const id=encodeURIComponent(t.id),root='https://roylyl.github.io/music/';
+    const link=catalogSync.hasSharePage(t.id)?`${root}share/${id}.html`:`${root}?track=${id}&full=1`;
+    const data={title:`${t.title}－${t.artist}`,text:`${t.artist}｜${t.album}｜Roylyl Music`,url:link};
+    if(nativeCall('share',link,data.title,data.text))return;
     if (navigator.share) {
       try { await navigator.share(data); return; }
       catch (error) { if (error.name === 'AbortError') return; }
@@ -2774,7 +2775,7 @@
   for(const [button,target] of [['full-play','play'],['full-prev','prev'],['full-next','next'],['full-like-mobile','now-like'],['full-repeat','repeat']])$(button).onclick=()=>$(target).click();
 
   let catalogVersion='',catalogStatus='尚未检查曲库更新',catalogChecking=false,catalogCheckPromise=null,catalogLoadPromise=null;
-  const catalogSync=RoylylCatalogSync.create({fallbackUrl:'./data/catalog.json?v='+APP_VERSION,onState:state=>{
+  const catalogSync=RoylylCatalogSync.create({fallbackUrl:'./data/catalog.json?v='+APP_VERSION,sharePagesUrl:'./data/share-pages.json?v='+APP_VERSION,onState:state=>{
     catalogStatus=state.message;catalogChecking=state.checking;
     notifyNativeSettings(true);
   }});
@@ -2849,7 +2850,10 @@
   async function loadCatalog() {
     $('retry').hidden=true;$('notice').hidden=false;$('notice').textContent='正在载入音乐收藏…';
     if(nativeLibraryError){nativeLibraryError=false;nativeLibraryData=null;notifyNativeLibrary();}
-    try {applyCatalog(await catalogSync.load());}
+    try {
+      const [catalog]=await Promise.all([catalogSync.load(),catalogSync.loadSharePages()]);
+      applyCatalog(catalog);
+    }
     catch {
       $('notice').textContent='音乐库加载失败，请联网后重试';$('retry').hidden=false;
       nativeLibraryError=true;nativeLibraryData=null;notifyNativeLibrary();return;

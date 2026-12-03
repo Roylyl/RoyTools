@@ -326,7 +326,7 @@ struct TrackList: View {
             .buttonStyle(.borderless)
 
             Menu {
-                ShareLink(item: track.shareURL) { Label("分享歌曲", systemImage: "square.and.arrow.up") }
+                MusicTrackShareLink(track: track)
                 Button {
                     trackDownload = track
                     showsDownload = true
@@ -929,6 +929,21 @@ private struct FilterSurface: ViewModifier {
             content.glassEffect(.regular, in: .capsule)
         } else {
             content.background(.background, in: .capsule)
+        }
+    }
+}
+
+struct MusicTrackShareLink: View {
+    let track: MusicTrack
+    var title: LocalizedStringKey = "分享歌曲"
+
+    var body: some View {
+        ShareLink(
+            item: MusicCatalogStore.shared.sharePages.url(for: track.id),
+            subject: Text(verbatim: "\(track.title)－\(track.artist)"),
+            message: Text(verbatim: "\(track.artist)｜\(track.album)｜Roylyl Music")
+        ) {
+            Label(title, systemImage: "square.and.arrow.up")
         }
     }
 }

@@ -398,7 +398,7 @@ struct NowPlayingView: View {
             if catalog.catalog?.audioProperties?[track.id] != nil {
                 Button("歌曲详情", systemImage: "waveform") { detail = .audio }
             }
-            ShareLink(item: track.shareURL) { Label("分享", systemImage: "square.and.arrow.up") }
+            MusicTrackShareLink(track: track, title: "分享")
             Button("下载", systemImage: "arrow.down.circle") { MusicDownloads.shared.start([track]) }
             Button("定时关闭", systemImage: "timer") { detail = .sleep }
             Button("查看专辑", systemImage: "rectangle.stack") { destination = .album(track.albumID) }
@@ -549,7 +549,7 @@ private struct MusicQueueView: View {
                             }
                         }
                         .contextMenu {
-                            ShareLink(item: track.shareURL) { Label("分享歌曲", systemImage: "square.and.arrow.up") }
+                            MusicTrackShareLink(track: track)
                             Button("下载", systemImage: "arrow.down.circle") { MusicDownloads.shared.start([track]) }
                             if pending {
                                 Button(entry.inserted ? "取消此次插队" : "删除待播", systemImage: "trash", role: .destructive) {

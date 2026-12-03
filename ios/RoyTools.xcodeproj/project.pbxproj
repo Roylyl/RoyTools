@@ -16,6 +16,7 @@
 		A2000000000000000000000B /* catalog.json in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000E /* catalog.json */; };
 		A2000000000000000000000C /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000F /* LICENSE */; };
 		A2000000000000000000000D /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* NOTICE */; };
+		A2000000000000000000000E /* share-pages.json in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* share-pages.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -67,6 +68,7 @@
 		A1000000000000000000000E /* catalog.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = catalog.json; path = ../android/app/src/main/assets/music/data/catalog.json; sourceTree = SOURCE_ROOT; };
 		A1000000000000000000000F /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; name = LICENSE; path = ../LICENSE; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000010 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; name = NOTICE; path = ../NOTICE; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000011 /* share-pages.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "share-pages.json"; path = "../android/app/src/main/assets/music/data/share-pages.json"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -144,6 +146,7 @@
 				A1000000000000000000000B /* Tunnel-Info.plist */,
 				A1000000000000000000000D /* GeoData */,
 				A1000000000000000000000E /* catalog.json */,
+				A10000000000000000000011 /* share-pages.json */,
 			);
 			name = Configuration;
 			sourceTree = "<group>";
@@ -288,6 +291,7 @@
 				A20000000000000000000002 /* routing-rules.json in Resources */,
 				A20000000000000000000003 /* routing-version.json in Resources */,
 				A2000000000000000000000B /* catalog.json in Resources */,
+				A2000000000000000000000E /* share-pages.json in Resources */,
 				A2000000000000000000000C /* LICENSE in Resources */,
 				A2000000000000000000000D /* NOTICE in Resources */,
 			);

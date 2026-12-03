@@ -22,15 +22,6 @@ struct MusicTrack: Decodable, Identifiable, Hashable, Sendable {
     var coverURL: URL? { MusicCatalogStore.resourceURL(cover, revision: coverRevision) }
     var lyricsURL: URL? { MusicCatalogStore.resourceURL(String(src.dropLast(4)) + ".lrc", revision: lyricRevision) }
 
-    var shareURL: URL {
-        var address = URLComponents()
-        address.scheme = "https"
-        address.host = "roylyl.github.io"
-        address.path = "/music/"
-        address.queryItems = [URLQueryItem(name: "track", value: id), URLQueryItem(name: "full", value: "1")]
-        return address.url ?? URL(string: "https://roylyl.github.io/music/")!
-    }
-
     var artists: [String] {
         artist.replacingOccurrences(of: #"\s+(?:&|／|/)\s+|[、;；]"#, with: "\n", options: .regularExpression)
             .split(separator: "\n")
@@ -136,25 +127,35 @@ final class MusicCatalogStore {
     private nonisolated static let maximumBytes = 24_000_000
     private static let supportDirectory = URL.applicationSupportDirectory.appending(path: "Music")
     private var cacheURL: URL { Self.supportDirectory.appending(path: "catalog.json") }
+    private var sharePagesCacheURL: URL { Self.supportDirectory.appending(path: "share-pages.json") }
 
     private(set) var catalog: MusicCatalog?
+    private(set) var sharePages = MusicSharePages(trackIDs: [])
     private(set) var status = ""
     private var isLoadingLocal = true
     private(set) var isRefreshing = false
-    @ObservationIgnored private lazy var localCatalogTask: Task<MusicCatalog?, Never> = {
+    @ObservationIgnored private lazy var localCatalogTask: Task<(MusicCatalog?, MusicSharePages), Never> = {
         let cachedURL = cacheURL
         let bundledURL = Bundle.main.url(forResource: "catalog", withExtension: "json")
+        let cachedSharePagesURL = sharePagesCacheURL
+        let bundledSharePagesURL = Bundle.main.url(forResource: "share-pages", withExtension: "json")
         return Task.detached(priority: .userInitiated) {
-            Self.readCatalog(at: cachedURL) ?? bundledURL.flatMap { Self.readCatalog(at: $0) }
+            let catalog = Self.readCatalog(at: cachedURL) ?? bundledURL.flatMap { Self.readCatalog(at: $0) }
+            let sharePages = MusicSharePages.read(at: cachedSharePagesURL)
+                ?? bundledSharePagesURL.flatMap { MusicSharePages.read(at: $0) }
+                ?? MusicSharePages(trackIDs: [])
+            return (catalog, sharePages)
         }
     }()
 
     var isLoading: Bool { isLoadingLocal || isRefreshing }
 
     func loadLocalCatalog() async {
-        guard catalog == nil else { return }
-        let local = await localCatalogTask.value
-        if catalog == nil { catalog = local }
+        guard isLoadingLocal else { return }
+        let (localCatalog, localSharePages) = await localCatalogTask.value
+        guard isLoadingLocal else { return }
+        catalog = localCatalog
+        sharePages = localSharePages
         isLoadingLocal = false
     }
 
@@ -163,6 +164,7 @@ final class MusicCatalogStore {
         isRefreshing = true
         defer { isRefreshing = false }
         await loadLocalCatalog()
+        async let sharePagesRefresh: Void = refreshSharePages()
         do {
             try Task.checkCancellation()
             let data = try await fetch(Self.root.appending(path: "catalog-version.json"), limit: 64_000)
@@ -173,21 +175,31 @@ final class MusicCatalogStore {
             else { throw LoadError.invalidCatalog }
             if let catalog, !Self.isNewer(manifest.version, than: catalog.version) {
                 status = "已是最新曲库"
-                return
+            } else {
+                let payload = try await fetch(address, limit: Self.maximumBytes)
+                let updated = try await Task.detached(priority: .utility) { try Self.decodeCatalog(payload) }.value
+                try Task.checkCancellation()
+                guard updated.version == manifest.version else { throw LoadError.versionMismatch }
+                try FileManager.default.createDirectory(at: Self.supportDirectory, withIntermediateDirectories: true)
+                try payload.write(to: cacheURL, options: .atomic)
+                catalog = updated
+                status = "曲库已更新"
             }
-            let payload = try await fetch(address, limit: Self.maximumBytes)
-            let updated = try await Task.detached(priority: .utility) { try Self.decodeCatalog(payload) }.value
-            try Task.checkCancellation()
-            guard updated.version == manifest.version else { throw LoadError.versionMismatch }
-            try FileManager.default.createDirectory(at: Self.supportDirectory, withIntermediateDirectories: true)
-            try payload.write(to: cacheURL, options: .atomic)
-            catalog = updated
-            status = "曲库已更新"
         } catch is CancellationError {
             return
         } catch {
             status = catalog == nil ? error.localizedDescription : "暂时无法同步，正在使用本地曲库"
         }
+        await sharePagesRefresh
+    }
+
+    private func refreshSharePages() async {
+        guard let script = try? await fetch(MusicSharePages.indexURL, limit: MusicSharePages.maximumIndexBytes),
+              let json = try? MusicSharePages.publishedJSON(from: script),
+              let updated = try? MusicSharePages.decode(json), !Task.isCancelled else { return }
+        sharePages = updated
+        try? FileManager.default.createDirectory(at: Self.supportDirectory, withIntermediateDirectories: true)
+        try? json.write(to: sharePagesCacheURL, options: .atomic)
     }
 
     private func fetch(_ url: URL, limit: Int) async throws -> Data {

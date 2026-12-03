@@ -1,7 +1,7 @@
 'use strict';
 importScripts('./lyric-parser.js');
-const AUDIO='roylyl-music-audio-v2',META='roylyl-music-audio-meta-v1',SHELL='roylyl-music-shell-20261120-11';
-const FILES=['/music/','/music/index.html','/music/music.css?v=20261120-android-11','/music/roytools.css?v=20261120-android-11','/music/app.js?v=20261120-android-11','/music/playback-feedback.js?v=20261120-android-11','/music/lyric-parser.js?v=20261120-android-11','/music/image-loading.css?v=20260927-1','/music/image-loading.js?v=20261120-android-11','/music/catalog-sync.js?v=20261120-android-11','/music/data/catalog.json?v=20261120-android-11','/music/favicon.svg','/music/placeholder.svg'];
+const AUDIO='roylyl-music-audio-v2',META='roylyl-music-audio-meta-v1',SHELL='roylyl-music-shell-20261203-1';
+const FILES=['/music/','/music/index.html','/music/music.css?v=20261203-android-1','/music/roytools.css?v=20261203-android-1','/music/app.js?v=20261203-android-1','/music/playback-feedback.js?v=20261203-android-1','/music/lyric-parser.js?v=20261203-android-1','/music/image-loading.css?v=20260927-1','/music/image-loading.js?v=20261203-android-1','/music/catalog-sync.js?v=20261203-android-1','/music/data/catalog.json?v=20261203-android-1','/music/data/share-pages.json?v=20261203-android-1','/music/favicon.svg','/music/placeholder.svg'];
 const metaKey='/music/__audio_index__',configKey='/music/__audio_config__',freshKey='/music/__audio_recovery__';
 let indexNeedsRepair=false;
 let generation=0,transientGeneration=0,budget=-1,preloadEnabled=true,saveWhileListening=true;

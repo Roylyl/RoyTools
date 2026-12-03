@@ -70,7 +70,7 @@ rsync -a --exclude '/Engine/' --exclude 'xcuserdata/' "$repo_root/ios/" "$worksp
 cp "$repo_root"/{LICENSE,NOTICE,routing-rules.json,routing-version.json} "$workspace/"
 catalog_dir=android/app/src/main/assets/music/data
 mkdir -p "$workspace/$catalog_dir"
-cp "$repo_root/$catalog_dir/catalog.json" "$workspace/$catalog_dir/"
+cp "$repo_root/$catalog_dir/"{catalog,share-pages}.json "$workspace/$catalog_dir/"
 
 menu_bundle="$workspace/RoyToolsMenuBar.bundle"
 mkdir -p "$menu_bundle/Contents/MacOS" "$menu_bundle/Contents/Resources"
