@@ -7,6 +7,94 @@ const path = require("node:path");
 const {setTimeout: delay} = require("node:timers/promises");
 const {createMusic} = require("../src/music.cjs");
 
+test("资源路径按NFC定位，文件长度取最终版本，播放和封面共用本地缓存", async t => {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(),"roytools-art-"));
+  const folder = path.join(userData,"music");
+  await fs.mkdir(folder);
+  const tracks = ["A","B"].map(id=>({id,title:id,artist:"演出者",album:"曲集",src:"演出者/"+id+"\u0308 (1).mp3",
+    audioRevision:"1793773877470402600-6",cover:"演出者/封面.webp",coverRevision:"1793773877470402600-12"}));
+  await fs.writeFile(path.join(folder,"catalog.json"),JSON.stringify({
+    version:"1.0.0",tracks,audioProperties:{A:{fileSize:5}},appleMusic:{entries:{},playlists:[],favorites:[]}
+  }));
+  const urls = [];
+  let conversions=0, music;
+  const png = Uint8Array.from(Buffer.from("89504e470d0a1a0a0000000d494844520000000100000001","hex"));
+  const create = () => createMusic({userData,fetchImpl: async input=>{
+    const url = new URL(input);
+    urls.push(input);
+    if (url.pathname.endsWith(".webp")) return new Response("RIFFxxxxWEBP");
+    return new Response(Uint8Array.of(1,2,3,4,5,6));
+  },sendCover:({token,bytes})=>{
+    assert.equal(bytes.toString(),"RIFFxxxxWEBP");
+    conversions++;
+    void music.invoke("coverDecoded",{token,bytes:png.buffer});
+  }});
+  music = create();
+  t.after(async () => {await music.close();await fs.rm(userData,{recursive:true,force:true});});
+  const load = (action,id)=>music.invoke(action,{id});
+  const track = (await music.invoke("catalog")).tracks[0];
+  assert.equal(track.audioURL,"https://raw.githubusercontent.com/Roylyl/Music/main/%E6%BC%94%E5%87%BA%E8%80%85/%C3%84%20(1).mp3?v=1793773877470402600-6");
+  assert.equal(track.properties.fileSize,6);
+  const audio = await music.handle(new Request("roy-media://audio/A",{headers:{Range:"bytes=3-"}}));
+  assert.equal(audio.headers.get("content-range"),"bytes 3-5/6");
+  assert.deepEqual(new Uint8Array(await audio.arrayBuffer()),Uint8Array.of(4,5,6));
+  await music.invoke("pause",{paused:true});
+  await music.invoke("enqueue",{ids:["A","B"],kind:"cover"});
+  await assert.rejects(load("coverPng","A"),/本地封面/);
+  assert.equal(urls.length,1);
+  const [a,b] = await Promise.all([load("coverFile","A"),load("coverFile","B")]);
+  assert.equal(a,b);
+  assert.deepEqual(urls,[track.audioURL,track.coverURL]);
+  assert.deepEqual((await music.invoke("state")).tasks.map(t=>t.status),["done"]);
+  const [pngA,pngB] = await Promise.all([load("coverPng","A"),load("coverPng","B")]);
+  assert.equal(pngA,pngB);
+  assert.deepEqual(Uint8Array.from(await fs.readFile(pngA)),png);
+  assert.equal((await music.invoke("state")).usage.cover,12+png.length);
+  await music.close();
+  music=create();
+  assert.equal(await load("coverPng","B"),pngA);
+  assert.equal(conversions,1);
+  assert.equal(urls.length,2);
+  await music.invoke("clear",{kind:"cover"});
+  await assert.rejects(fs.access(pngA),{code:"ENOENT"});
+  await assert.rejects(fs.access(a),{code:"ENOENT"});
+});
+
+test("慢封面限流时本地封面立即返回，优先当前曲目，异常响应不入缓存", async t => {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(),"roytools-cover-queue-"));
+  const folder = path.join(userData,"music");
+  await fs.mkdir(folder);
+  const tracks = Array.from({length:10},(_,i)=>({id:String(i),title:String(i),artist:"演出者",album:"曲集",src:i+".mp3",cover:i+".webp"}));
+  await fs.writeFile(path.join(folder,"catalog.json"),JSON.stringify({version:"1.0.0",tracks,appleMusic:{entries:{},playlists:[],favorites:[]}}));
+  const blocked = Promise.withResolvers(), release = Promise.withResolvers(), urls=[];
+  let active=0,peak=0;
+  const music = createMusic({userData,fetchImpl:async url=>{
+    const name=new URL(url).pathname.split("/").at(-1);
+    urls.push(name);
+    if (name==="9.webp" && urls.length===1) return new Response("bad content");
+    peak=Math.max(peak,++active);
+    if(active===6) blocked.resolve();
+    if(name!=="9.webp") await release.promise;
+    active--;
+    return new Response("RIFFxxxxWEBP");
+  }});
+  t.after(async()=>{release.resolve();await music.close();await fs.rm(userData,{recursive:true,force:true});});
+  const cover=id=>music.invoke("coverFile",{id:String(id)});
+  await assert.rejects(cover(9),/封面格式无效/);
+  const local=await cover(9);
+  const pending=Promise.all(Array.from({length:9},(_,i)=>cover(i)));
+  await blocked.promise;
+  assert.equal(await cover(9),local);
+  const now=music.handle(new Request("roy-media://cover/6"));
+  await delay(0);
+  assert.equal(urls.length,8);
+  release.resolve();
+  await pending;
+  assert.equal(await (await now).text(),"RIFFxxxxWEBP");
+  assert.equal(peak,6);
+  assert.deepEqual(urls.slice(8),["6.webp","8.webp","7.webp"]);
+});
+
 test("歌曲分享使用网页正式地址，随包曲库无需联网或手动更新", async t => {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(),"roytools-share-"));
   const requests = [];

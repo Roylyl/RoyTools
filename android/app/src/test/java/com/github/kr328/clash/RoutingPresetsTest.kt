@@ -1,4 +1,4 @@
-package com.github.kr328.clash.forward
+package com.github.kr328.clash
 
 import com.github.kr328.clash.core.model.ConfigurationOverride
 import com.github.kr328.clash.core.model.MusicRoutingPolicy

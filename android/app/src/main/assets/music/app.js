@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const APP_VERSION='20261203-android-2', SHELL_VERSION='roylyl-music-shell-20261203-2';
+  const APP_VERSION='20261228-android-1', SHELL_VERSION='roylyl-music-shell-20261228-1';
   const ROOT = 'https://raw.githubusercontent.com/Roylyl/Music/main/';
   const $ = id => document.getElementById(id);
   const musicSelectTitles={artist:'歌手','sort-primary':'第一顺序','sort-secondary':'第二顺序','sort-direction':'方向'};
@@ -978,7 +978,7 @@
     }catch { /* Optional prefetch never changes current playback or lyric state. */ }
     finally {clearTimeout(timer);if(lyricPreloadController===controller)lyricPreloadController=null;}
   }
-  const artistNames = value => String(value || '').split(/\s+(?:&|／|\/)\s+|[、;；]/).filter(Boolean);
+  const artistNames = value => String(value || '').split(/\s+(?:&|／|\/)\s+|[、;；]/).map(name=>name.trim()).filter(Boolean);
   const matchesArtist = (track, artist) => !artist || track.albumArtist === artist || artistNames(track.artist).includes(artist);
   const hasViewFilters=()=>!!($('search').value.trim() || $('artist').value && $('artist').value!==artistContext);
   function filtered() {
@@ -1121,23 +1121,42 @@
   const navigationKey='roylyl-music-navigation';
   // WebView history survives a reload but not a new process. Store only routes, never menus or search text.
   const launchPage=history.state?.[navigationKey]?null:read('last-page',null);
-  let restoringPage=false;
+  let restoringPage=false,playerSource=null;
+  function musicRoute() {
+    const fullOpen=isFullOpen();
+    return {view,album:selected?.tracks[0]?.id,artist:artistContext,playlist:activePlaylist?.id,
+      full:fullOpen,tab:fullOpen?full.querySelector('.full-shell').dataset.mobileView:undefined};
+  }
   function saveMusicPage() {
-    save('last-page',{view,album:selected?.tracks[0]?.id,artist:artistContext,playlist:activePlaylist?.id,full:isFullOpen()});
+    if(!nativeCatalogReady||historyBackPending||restoringPage||applyingMotion)return;
+    save('last-page',{...musicRoute(),playerSource:playerOriginDepth===null?undefined:playerSource});
+  }
+  function restoreLibraryRoute(page) {
+    if(page.view==='playlist'||page.view==='favorites')openMusicPage('playlists');
+    if(['downloads','activeDownloads','cacheSettings'].includes(page.view))openMusicPage('settings');
+    if(page.view==='playlist')showPlaylist(page.playlist);
+    else openMusicPage(page.view);
+    if(page.view==='albums'){
+      if(page.album)openAlbum(albums.find(a=>a.tracks.some(t=>t.id===page.album)));
+      else if(page.artist&&[...$('artist').options].some(o=>o.value===page.artist))openArtist(page.artist);
+    }
+    if(page.full===true&&current){
+      setFullView(page.tab==='lyrics'?'lyrics':'cover');
+      openFull();
+    }
   }
   function restoreMusicPage(page) {
     restoringPage=true;
     try {
-      // Use the normal navigation functions to rebuild the back stack and validate catalog entries.
-      if(page.view==='playlist'||page.view==='favorites')openMusicPage('playlists');
-      if(['downloads','activeDownloads','cacheSettings'].includes(page.view))openMusicPage('settings');
-      if(page.view==='playlist')showPlaylist(page.playlist);
-      else openMusicPage(page.view);
-      if(page.view==='albums'){
-        if(page.album)openAlbum(albums.find(a=>a.tracks.some(t=>t.id===page.album)));
-        else if(page.artist&&[...$('artist').options].some(o=>o.value===page.artist))openArtist(page.artist);
+      // A destination opened from Now Playing must return to the player, even after process recreation.
+      if(page.view==='albums'&&page.playerSource?.full===true&&current){
+        const album=page.album&&albums.find(a=>a.tracks.some(t=>t.id===page.album));
+        const artist=page.artist&&[...$('artist').options].some(o=>o.value===page.artist);
+        restoreLibraryRoute(page.playerSource);
+        if(album||artist)navigateFromPlayer(()=>album?openAlbum(album):openArtist(page.artist));
+      } else {
+        restoreLibraryRoute(page);
       }
-      if(page.full===true&&current)openFull();
     } finally {restoringPage=false;}
   }
   let navigationDepth=history.state?.[navigationKey]?.depth||0, navigationReady=false;
@@ -2519,7 +2538,7 @@
       }
     }
   }
-  window.addEventListener('pagehide',()=>{savePlaybackSession();tracePlayback('pagehide');});
+  window.addEventListener('pagehide',()=>{saveMusicPage();savePlaybackSession();tracePlayback('pagehide');});
   document.addEventListener('visibilitychange',()=>{checkSleepTimer();if(!document.hidden)reportShellVersion();else savePlaybackSession();tracePlayback('visibilitychange');if(current){registerMediaActions();if(navigator.audioSession?.state==='interrupted')handleSessionChange();else if(playbackBlocked)handleAudioStart();else if(!finishPlaybackIfEnded('visibility')&&audio.paused&&!pendingTrackId)handleAudioPause();}if(!document.hidden&&current){renderPlaybackProgress();loadLyrics(current);updateLyricPosition(true);}});
   const full = $('full-player');
   function isFullOpen() { return Boolean(full.open || full.classList.contains('dialog-fallback-open')); }
@@ -2536,7 +2555,8 @@
     $('quality').textContent = [format,bitrate,rate].join(' · ');
     $('quality').title = '格式：'+format+'；码率：'+bitrate+'；采样率：'+rate+(!lossy && p.bitDepth ? '；量化位深：'+depth : '');
     bindCover($('full-cover'),current.cover,true); $('full-title').textContent = current.title;
-    $('full-artist').textContent=current.artist;
+    setMarkup('full-artist',artistLinks(current.artist,true));
+    $('full-cover').dataset.trackAlbum=current.id;
     $('full-album').textContent=current.album;
     $('full-album').hidden=!current.album;
     $('full-album').disabled=!current.albumKey;
@@ -2599,6 +2619,7 @@
   function navigateFromPlayer(navigate) {
     runMusicNavigation('push',()=>{
       rememberNavigation();
+      playerSource=musicRoute();
       hideFull();openingPlayerDestination=true;playerOriginDepth=navigationDepth;
       try{navigate();}
       finally{openingPlayerDestination=false;}
@@ -2628,6 +2649,7 @@
     $('full-cover-tab').setAttribute('aria-selected',String(view==='cover'));
     $('full-lyrics-tab').setAttribute('aria-selected',String(view==='lyrics'));
     if(view==='lyrics')updateLyricPosition(true);
+    if(isFullOpen())saveMusicPage();
     notifyNativePlayer();
   }
   $('full-cover-tab').onclick=()=>setFullView('cover');
@@ -3210,7 +3232,7 @@
     if(!nativeReady||applyingMotion||restoringPage)return;
     const snapshot=nativeNavigationState(),state=JSON.stringify(snapshot);
     if(state===nativeLastNavigation)return;
-    if(nativeCatalogReady&&!historyBackPending)saveMusicPage();
+    saveMusicPage();
     nativeLastNavigation=state;nativeCall('onNavigationState',state);
     if(['settings','cacheSettings'].includes(snapshot.pageKey))notifyNativeSettings(true);
   }
@@ -3346,7 +3368,10 @@
   audio.addEventListener('pause',()=>sendAudioConfig());
   for(const name of ['play','pause','playing','ended','seeked','error','loadedmetadata','durationchange'])audio.addEventListener(name,()=>notifyNativePlayback(true));
   audio.addEventListener('timeupdate',()=>notifyNativePlayback());
-  document.addEventListener('visibilitychange',()=>{nativePulse();notifyNativePlayback(true);});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)saveMusicPage();
+    nativePulse();notifyNativePlayback(true);
+  });
   new MutationObserver(()=>notifyNativeNavigation()).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['open','hidden','class']});
   const settingsObserver=new MutationObserver(()=>notifyNativeSettings());
   for(const id of ['audio-cache-status','lyric-cache-status','cover-cache-status'])settingsObserver.observe($(id),{subtree:true,childList:true,characterData:true});

@@ -20,6 +20,8 @@ DerivedData/
 .build/
 xcuserdata/
 *.xcuserstate
+*.xcappdata/
+*.local.xcconfig
 /ios/Engine/RoyToolsCore.xcframework/
 /ios/Engine/GeoData/
 
@@ -58,6 +60,7 @@ RoyTools-Android-签名密钥/
 *.mobileprovision
 *.provisionprofile
 *.developerprofile
+ExportOptions.local.plist
 .netrc
 .npmrc
 .env
@@ -143,6 +146,27 @@ saved-profiles.json
 active-config.json
 system-proxy.json
 RoyToolsMacProxy/
+# App Group and Application Support data from Apple device exports
+**/VPN/requested.json
+**/VPN/applied.json
+**/VPN/daily-proxy-traffic.json
+**/VPN/Engine/
+**/Preferences/com.roylyl.tools*.plist
+**/Preferences/group.com.roylyl.tools.plist
+routing-snapshot.json
+**/Diagnostics/app.json
+**/Diagnostics/music.json
+**/Diagnostics/proxy.json
+**/Diagnostics/store.lock
+RoyToolsLogExports/
+RoyToolsMusic/
+RoyToolsMusicData/
+RoyToolsLiveAudio/
+MusicDownloads/
+**/Application Support/Music/catalog.json
+**/Application Support/Music/share-pages.json
+
+# Android runtime data from device exports
 **/files/imported/
 **/files/pending/
 **/files/processing/

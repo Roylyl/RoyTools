@@ -17,7 +17,7 @@
     <ApplicationIcon Condition="Exists('../../build/installer-assets/RoyTools.ico')">../../build/installer-assets/RoyTools.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
   </ItemGroup>
   <!-- Unpackaged WinUI builds emit these beside the binary, but the .NET
        publish file list can omit them. Missing PRI/XBF breaks theme lookup. -->

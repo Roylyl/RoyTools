@@ -8,6 +8,11 @@ namespace RoyTools;
 
 public sealed partial class MainWindow
 {
+    // Search text is session-only. Never serialize it into window.json.
+    private sealed record BrowserPosition(string Query,string Artist,int Primary,int Secondary,int Direction,double Offset,double Outer);
+    private readonly Dictionary<string,BrowserPosition> browserPositions=new();
+    private Action? saveBrowser;
+
     private static ComboBox MusicChoice(string title, IEnumerable<string> labels, int selected = 0)
     {
         var box = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
@@ -233,6 +238,22 @@ public sealed partial class MainWindow
             editing = false;
         }
 
+        browserPositions.Remove(path,out var position);
+        if(position!=null)
+        {
+            query.Text=position.Query;
+            if(artist.Length==0)singer.SelectedIndex=Math.Max(0,Array.IndexOf(names,position.Artist));
+            sort.SelectedIndex=position.Primary;
+            second.SelectedIndex=position.Secondary;
+            direction.SelectedIndex=position.Direction;
+            list.Loaded+=(_,_)=>DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>{
+                if(!list.IsLoaded||route!=path)return;
+                ListScroller(list)?.ChangeView(null,position.Offset,null,true);
+                scroll.ChangeView(null,position.Outer,null,true);
+            });
+        }
+        saveBrowser=()=>browserPositions[path]=new(query.Text,singer.SelectedItem as string??"",
+            sort.SelectedIndex,second.SelectedIndex,direction.SelectedIndex,ListScroller(list)?.VerticalOffset??0,scroll.VerticalOffset);
         query.TextChanged += (_, _) => FilterRows();
         foreach (var choice in new[] { singer, direction, sort, second }) choice.SelectionChanged += (_, _) => FilterRows();
         FilterRows();

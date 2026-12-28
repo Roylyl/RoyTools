@@ -16,7 +16,7 @@ const snapshot={visible:false,prefs:{theme:'system',route:'music',keepAwake:fals
   media:mock,queue:{index:0,queue:[{id:'demo',pos:1}],order:'repeatAll'},proxy};
 const routes=['proxy','proxy/profiles','proxy/lan','proxy/nodes','proxy/nodes/group','music','music/tracks','music/albums','music/album/demo','music/artist/'+encodeURIComponent(mock.artist),'music/playlists','music/playlist/p','music/favorites','music/settings','music/cache','music/downloads','music/downloaded','music/now','settings','settings/logs','about','about/logs','about/update','about/licenses','about/licenses/project','about/licenses/third-party'];
 (async()=>{
-  const child=spawn(exe,[],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const child=spawn(exe,['--hosted'],{stdio:['pipe','pipe','pipe']});
   const exit=once(child,'exit');
   let failure='',saved=[],started=false;
   const send=msg=>child.stdin.write(JSON.stringify(msg)+'\n');
@@ -53,6 +53,13 @@ const routes=['proxy','proxy/profiles','proxy/lan','proxy/nodes','proxy/nodes/gr
       }
     }
     assert.deepEqual(saved,routes);
+    for (const expected of ['music/now','music','music/playlist/p','proxy','music/playlist/p','music']) {
+      const previous=saved.length;
+      const restore=expected==='music/now'||saved.at(-1)==='proxy';
+      send({event:'navigate',data:restore?'music':expected});
+      await until(()=>saved.length>previous,'切换栏目');
+      assert.equal(saved.at(-1),expected);
+    }
     child.stdin.end();
     const [code]=await Promise.race([exit,delay(4000,[-1],{ref:false})]);
     assert.equal(code,0,failure);

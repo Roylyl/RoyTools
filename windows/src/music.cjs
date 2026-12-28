@@ -3,7 +3,7 @@ const path = require("node:path");
 const { createCatalog, atomicWrite } = require("./catalog.cjs");
 const { descriptor, MediaStore } = require("./music-media.cjs");
 
-function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = () => {}}) {
+function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = () => {}, sendCover}) {
   const folder = path.join(userData, "music");
   const stateFile = path.join(folder, "library-state.json");
   const catalog = createCatalog(folder, fetchImpl);
@@ -23,7 +23,7 @@ function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = ()
     const result = {audio:0, lyrics:0, cover:0, downloads:0};
     const saved = new Set(downloads.values());
     for (const [key, entry] of store.entries) {
-      if (!entry.temporary) result[saved.has(key) ? "downloads" : key.split("-")[0]] += entry.size;
+      if (!entry.temporary) result[saved.has(key) ? "downloads" : key.split("-")[0]] += entry.size + (entry.pngSize || 0);
     }
     return result;
   }
@@ -52,6 +52,7 @@ function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = ()
     saveTimer.unref();
   }
   const store = new MediaStore(path.join(folder,"media"), fetchImpl, {
+    sendCover,
     persistent: (asset,size,t) => (t.played && settings.saveWhileListening) || settings.audioLimit < 0 || (settings.audioLimit > 0 && usage().audio + size <= settings.audioLimit),
     progress: (asset, received,total) => {
       const t = taskByKey.get(asset.key);
@@ -65,7 +66,15 @@ function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = ()
     },
     completed: (asset, transfer) => {
       if (asset.kind === "audio" && transfer.played && settings.saveWhileListening && !store.entries.get(asset.key)?.temporary) downloads.set(asset.trackId,asset.key);
-      changed();
+      const task = taskByKey.get(asset.key);
+      // An interactive request may finish a pending/failed batch item while
+      // the queue is paused. Do not leave a stale status or download it twice.
+      if (task && (task.status === "queued" || task.status === "failed") && !store.entries.get(asset.key)?.temporary) {
+        if (asset.kind === "audio") downloads.set(task.trackId,task.id);
+        task.status = "done"; task.received = task.total = transfer.received; task.error = "";
+      }
+      if (task || asset.kind === "audio") changed();
+      else notify();
     }
   });
   async function initialize() {
@@ -191,6 +200,12 @@ function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = ()
         const file=await store.get(descriptor(catalog.getTrack(p.id),"cover"),{interactive:true});
         return file?.file || "";
       }
+      case "coverPng": {
+        const file=await store.coverPng(descriptor(catalog.getTrack(p.id),"cover"));
+        notify();
+        return file;
+      }
+      case "coverDecoded": store.finishCover(p); return;
       case "lyrics": {
         const file = await store.get(descriptor(catalog.getTrack(p.id),"lyrics"),{interactive:true});
         return file ? fs.readFile(file.file,"utf8") : "";

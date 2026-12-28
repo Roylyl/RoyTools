@@ -13,6 +13,20 @@ public partial class App : Application
     {
         try
         {
+            // Windows can pin the visible child instead of the background host.
+            // Redirect that shortcut to the installed single-instance launcher.
+            if (!Environment.GetCommandLineArgs().Contains("--hosted"))
+            {
+                var dir = new DirectoryInfo(AppContext.BaseDirectory);
+                if (dir.Name == "WinUI" && dir.Parent?.Parent?.Parent?.Parent is { Name: "resources" } resources
+                    && resources.Parent is { } install)
+                {
+                    var launcher = Path.Join(install.FullName,"RoyTools.exe");
+                    if (File.Exists(launcher)) System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(launcher){UseShellExecute=true});
+                }
+                Exit();
+                return;
+            }
             window = new MainWindow();
             window.Start();
         }
@@ -98,7 +112,10 @@ public sealed partial class MainWindow : Window
         {
             case "show": Reveal(); break;
             case "speed": ShowSpeed(data); break;
-            case "navigate": Navigate(data.ToString(),true); break;
+            case "navigate":
+                if(data.ToString()=="music")SelectTab("music");
+                else Navigate(data.ToString(),true);
+                break;
             case "notice": Notice(data.ToString()); break;
             case "icon": SetIcon(data.ToString()); break;
             case "proxy":
@@ -140,6 +157,7 @@ public sealed partial class MainWindow : Window
             version=snapshot.Str("version");
             login=snapshot.Flag("login");
             var prefs=snapshot.Get("prefs");
+            musicRoute=prefs.Str("musicRoute","music");
             keepAwake=prefs.Flag("keepAwake");
             ApplyTheme(prefs.Str("theme","system"));
             SetIcon(proxy.Str("activeTakeover","off"));

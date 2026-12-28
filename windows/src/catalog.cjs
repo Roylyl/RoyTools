@@ -9,7 +9,9 @@ const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 
 function resourceURL(name, revision) {
   if (typeof name !== "string" || name.length > 2048 || /[\\?#:\x00-\x1f]|%(?:2f|5c|2e|00)/i.test(name)) throw Error("曲库资源路径无效");
-  const parts = name.split("/");
+  // macOS may export decomposed accents. The Music Git tree uses NFC names.
+  // Normalize the path only; catalog IDs and playlist keys are opaque.
+  const parts = name.normalize("NFC").split("/");
   if (parts.some(s => !s || s === "." || s === "..")) throw Error("曲库资源路径无效");
   const url = new URL(parts.map(encodeURIComponent).join("/"), root);
   if (revision) url.searchParams.set("v", revision);
@@ -43,8 +45,12 @@ function decode(raw) {
     const key = JSON.stringify([category, artist, t.album, t.albumYear, t.releaseEdition]);
     if (!albums.has(key)) albums.set(key, { title: t.album, artist, year: t.albumYear, albumYear: t.albumYear, cover: coverURL, trackIds: [] });
     albums.get(key).trackIds.push(t.id);
+    // The exporter's mtime-size revision refers to the final tagged MP3.
+    // Separate audio metadata can still describe its pre-tagging length.
+    const bytes = Number(/^\d{16,20}-(\d{1,12})$/.exec(t.audioRevision)?.[1]);
+    const properties = raw.audioProperties?.[t.id];
     const track = { id: t.id, title: t.title, artist: t.artist, album: t.album, albumArtist: artist, year: t.albumYear, albumYear: t.albumYear, cover: coverURL,
-      number: t.trackNumber ?? 0, disc: t.discNumber ?? 0, duration: Number(t.duration) || 0, properties: raw.audioProperties?.[t.id],
+      number: t.trackNumber ?? 0, disc: t.discNumber ?? 0, duration: Number(t.duration) || 0, properties: bytes > 0 ? {...properties, fileSize: bytes} : properties,
       audioURL, coverURL, lyricsURL, noLyrics: !t.lyricRevision && Boolean(t.audioRevision) };
     byId.set(t.id, track);
     return track;

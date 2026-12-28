@@ -52,7 +52,6 @@ import com.github.kr328.clash.design.R as DesignR
 import com.github.kr328.clash.design.MainDesign.Companion.TAB_MUSIC
 import com.github.kr328.clash.design.MainDesign.Companion.TAB_PROXY
 import com.github.kr328.clash.design.MainDesign.Companion.TAB_REFRESH
-import com.github.kr328.clash.design.MainDesign.Companion.TAB_FORWARD
 import com.github.kr328.clash.design.MainDesign.Companion.TAB_SETTINGS
 import com.github.kr328.clash.music.MusicPanel
 import com.github.kr328.clash.music.MusicPlayback
@@ -82,15 +81,13 @@ class MainActivity : BaseActivity<MainDesign>() {
         }
     }
     private enum class SettingsPage { Home, Theme, About, Background }
-    private var forwardPanel: com.github.kr328.clash.forward.ForwardPanel? = null
     private val pagePreferences by lazy { getSharedPreferences("roytools_settings", MODE_PRIVATE) }
     private var selectedTab = TAB_MUSIC
     private var settingsPage = SettingsPage.Home
-    private var restoreForwardSettings = false
     private enum class ChildPage { Profiles, Nodes, Lan, Update }
     private var pendingChild: ChildPage? = null
 
-    // Persist destination names only. Never replay an editor, a chat, a share
+    // Persist destination names only. Never replay an editor, a share
     // intent or a system permission request after the process has exited.
     private fun openChild(page: ChildPage) {
         val target = when (page) {
@@ -119,30 +116,20 @@ class MainActivity : BaseActivity<MainDesign>() {
     private var musicPanel: MusicPanel? = null
     private var refreshPanel: com.mahmutalperenunal.adaptivehz.RefreshPanel? = null
 
-    private fun selectTabHome(tab: Int) {
-        val reselectingMusic = selectedTab == TAB_MUSIC && tab == TAB_MUSIC && musicPanel != null
-        if (selectedTab == tab) {
-            when (tab) {
-                TAB_PROXY -> { design?.resetProxyScroll(); return }
-                TAB_REFRESH -> { refreshPanel?.scrollToTop(); return }
-                TAB_FORWARD -> { forwardPanel?.goHome(); return }
-                TAB_SETTINGS -> {
-                    if (settingsPage == SettingsPage.Home) design?.scrollVisiblePageToTop()
-                    else showSettingsPage(SettingsPage.Home, animated = true)
-                    return
-                }
-            }
-        }
+    private fun onTabSelected(tab: Int) {
+        // Switching back reuses the live music stack. Only a second tap on the
+        // selected music tab returns home, without reattaching the WebView.
+        val reselected = selectedTab == tab
         when (tab) {
-            TAB_MUSIC -> if (reselectingMusic) musicPanel?.goHome()
-            TAB_FORWARD -> forwardPanel?.goHome()
+            TAB_MUSIC -> if (reselected) musicPanel?.goHome()
             TAB_PROXY -> design?.resetProxyScroll()
             TAB_REFRESH -> refreshPanel?.scrollToTop()
+            TAB_SETTINGS -> if (reselected) {
+                if (settingsPage == SettingsPage.Home) design?.scrollVisiblePageToTop()
+                else showSettingsPage(SettingsPage.Home, animated = true)
+            }
         }
-        // goHome owns the music page transition. Reattaching its live WebView also
-        // restarts layout/theme sync and visibly flashes an already open home page.
-        if (reselectingMusic) return
-        selectTab(tab)
+        if (!reselected) selectTab(tab)
     }
 
     private fun selectTab(tab: Int) {
@@ -166,19 +153,6 @@ class MainActivity : BaseActivity<MainDesign>() {
                 }
                 current.showMusic(panel.view)
                 panel.onStart()
-            }
-            TAB_FORWARD -> {
-                val panel = forwardPanel ?: com.github.kr328.clash.forward.ForwardPanel(this).also { created ->
-                    forwardPanel = created
-                    created.onNavigationChanged = { secondary ->
-                        pagePreferences.edit().putBoolean("last_forward_settings", secondary).apply()
-                        if (selectedTab == TAB_FORWARD) current.headerTitle(if (secondary) "转发设置" else null)
-                    }
-                    if (restoreForwardSettings) created.restoreSettings()
-                }
-                current.showForward(panel.view)
-                current.headerTitle(if(panel.isSecondary) "转发设置" else null)
-                panel.refresh()
             }
             TAB_PROXY -> current.showProxy()
             TAB_REFRESH -> {
@@ -263,7 +237,6 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     private fun navigateBack() {
-        if(selectedTab == TAB_FORWARD && forwardPanel?.isSecondary == true) { forwardPanel?.goHome(); return }
         if (selectedTab == TAB_MUSIC) {
             musicPanel?.handleBack { handled -> if (!handled && selectedTab == TAB_MUSIC) finish() }
             return
@@ -398,14 +371,13 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
 
     override fun onDestroy() {
-        forwardPanel?.destroy()
         musicPanel?.onDestroy()
         refreshPanel?.onStop()
         super.onDestroy()
     }
     override suspend fun main() {
         val design = MainDesign(this)
-        design.onTabSelected = ::selectTabHome
+        design.onTabSelected = ::onTabSelected
         design.onHeaderBack = ::navigateBack
         design.onProxyModeSelected = { changeProxyMode(design, it) }
 
@@ -488,7 +460,6 @@ class MainActivity : BaseActivity<MainDesign>() {
         super.onStart()
         refreshProxyNotification()
         UpdateScheduler.checkOnLaunch(this)
-        if (selectedTab == TAB_FORWARD) forwardPanel?.refresh()
         com.github.kr328.clash.widget.ProxyWidgetProvider.refresh(this)
         if (selectedTab == TAB_SETTINGS && settingsPage == SettingsPage.Background) {
             design?.refreshBackgroundStatus(
@@ -623,12 +594,11 @@ class MainActivity : BaseActivity<MainDesign>() {
             "settings" -> TAB_SETTINGS
             else -> null
         }
-        selectedTab = if (savedInstanceState?.containsKey("selected_tab") == true) {
+        val restoredTab = if (savedInstanceState?.containsKey("selected_tab") == true) {
             val stored = savedInstanceState.getInt("selected_tab")
-            (if (savedInstanceState.getInt("navigation_schema", 1) < 2) stored + 1 else stored).coerceIn(TAB_MUSIC, TAB_FORWARD)
-        } else requested ?: prefs.getInt("last_tab", TAB_MUSIC).takeIf { it in TAB_MUSIC..TAB_FORWARD } ?: TAB_MUSIC
-        restoreForwardSettings = requested == null && selectedTab == TAB_FORWARD &&
-            prefs.getBoolean("last_forward_settings", false)
+            if (savedInstanceState.getInt("navigation_schema", 1) < 2) stored + 1 else stored
+        } else requested ?: prefs.getInt("last_tab", TAB_MUSIC)
+        selectedTab = restoredTab.takeIf { it in TAB_MUSIC..TAB_SETTINGS } ?: TAB_MUSIC
         if (savedInstanceState == null && requested == null && intent.action == Intent.ACTION_MAIN) {
             val last = prefs.getString("last_child", null)
             pendingChild = ChildPage.entries.firstOrNull {

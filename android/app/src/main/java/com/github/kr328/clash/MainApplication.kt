@@ -1,12 +1,14 @@
 package com.github.kr328.clash
 
 import android.app.LocaleManager
+import android.app.NotificationManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.work.WorkManager
 import com.github.kr328.clash.common.Global
 import com.github.kr328.clash.common.compat.currentProcessName
 import com.github.kr328.clash.common.log.Log
@@ -51,6 +53,19 @@ class MainApplication : com.mahmutalperenunal.adaptivehz.OneApplication() {
         if (processName == packageName) {
             com.github.kr328.clash.log.UnifiedLogs.start(this)
             val settings = getSharedPreferences("roytools_settings", MODE_PRIVATE)
+            // Android retains notification channels and queued work across upgrades.
+            // Retire only the removed module's IDs, without reading its stored data.
+            if (!settings.getBoolean("retired_notifications_v1", false)) {
+                runCatching {
+                    if (settings.contains("theme_initialized")) {
+                        WorkManager.getInstance(this).cancelAllWorkByTag("notification-forward")
+                        val notifications = getSystemService(NotificationManager::class.java)
+                        notifications.deleteNotificationChannel("telegram_chat_messages")
+                        notifications.deleteNotificationChannel("chat_file_downloads")
+                    }
+                    settings.edit().remove("last_forward_settings").putBoolean("retired_notifications_v1", true).apply()
+                }.onFailure { Log.w("清理旧通知任务失败", it) }
+            }
             if (!settings.contains("keep_alive")) {
                 // Bootstrap from the persisted legacy file before remote providers are
                 // available. Runtime ServiceStore access still uses the proxy provider.

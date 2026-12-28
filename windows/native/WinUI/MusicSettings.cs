@@ -158,7 +158,11 @@ public sealed partial class MainWindow
             actions.Children.Add(Btn($"清理{title}", async () =>
             {
                 var message = kind == "audio" ? "将清理播放缓存，保留已下载的歌曲。" : $"将移除本机保存的{title}。";
-                if (await Confirm($"清理{title}？", message, "清理")) await MusicChange("clear", new { kind });
+                if (await Confirm($"清理{title}？", message, "清理"))
+                {
+                    await MusicChange("clear", new { kind });
+                    if(kind=="cover")pictures.Clear();
+                }
             }, "\uE74D"));
             page.Children.Add(actions);
         }
@@ -166,7 +170,10 @@ public sealed partial class MainWindow
         page.Children.Add(Btn("删除所有下载与缓存", async () =>
         {
             if (await Confirm("删除所有下载与缓存？", "将删除本机保存的歌曲、歌词和封面，并取消下载任务。", "全部删除"))
+            {
                 await MusicChange("clear", new { kind = "all" });
+                pictures.Clear();
+            }
         }, "\uE74D"));
         musicUpdateView = () =>
         {

@@ -20,6 +20,17 @@ test('窗口记住最后一个页面，快速连续跳转后重启仍保留主�
   await fs.writeFile(path.join(folder,'window.json'),'{');
   assert.equal(restorePage(preferences(folder).read().route),'music');
 });
+test('从代理页重启后仍记住音乐子页，专辑顺序调整不丢失页面',async t=>{
+  const folder=await fs.mkdtemp(path.join(os.tmpdir(),'roytools-tabs-'));
+  t.after(()=>fs.rm(folder,{recursive:true,force:true}));
+  const store=preferences(folder);
+  await store.write({route:'proxy',musicRoute:'music/album/track1',theme:'system',keepAwake:false});
+  const prefs=preferences(folder).read();
+  assert.equal(prefs.route,'proxy');
+  assert.equal(restorePage(prefs.musicRoute,{albums:[{trackIds:['track2','track1']}]}),'music/album/track1');
+  assert.equal(restorePage(prefs.musicRoute,{albums:[]}),'music/albums');
+});
+
 test('保存的页面需要有效目标，已失效的曲目、代理组和弹窗不在下次启动时打开',()=>{
   for(const route of ['proxy','proxy/profiles','proxy/lan','music/settings','music/favorites','settings','about/licenses/project']){
     assert.equal(restorePage(route),route);

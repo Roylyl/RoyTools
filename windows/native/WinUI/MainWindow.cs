@@ -18,6 +18,7 @@ public sealed partial class MainWindow : Window
     private readonly StackPanel page=new(){Spacing=6,MaxWidth=1080};
     private readonly ScrollViewer scroll=new(){HorizontalScrollMode=ScrollMode.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     private readonly Border dock=new();
+    private readonly TitleBar titleBar=new(){IsBackButtonVisible=true,IsBackButtonEnabled=false};
     private readonly TextBlock totalUp=Text("—",12), totalDown=Text("—",12);
     private void ShowSpeed(System.Text.Json.JsonElement speed)
     {
@@ -26,7 +27,7 @@ public sealed partial class MainWindow : Window
     }
     private StackPanel SpeedDisplay()
     {
-        var speeds=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(18,0,0,0),
+        var speeds=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(10,0,0,0),
             HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Spacing=5};
         foreach(var (arrow,caption,rate) in new[]{("\uE74A","全机上传",totalUp),("\uE74B","全机下载",totalDown)})
         {
@@ -40,6 +41,8 @@ public sealed partial class MainWindow : Window
     }
     private readonly Stack<string> history=new();
     private string route="";
+    private string musicRoute="music";
+    private string[] musicHistory=[];
     private string? fallback;
     private FrameworkElement? fill;
     private bool showing;
@@ -48,10 +51,14 @@ public sealed partial class MainWindow : Window
     ];
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr handle);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr handle);
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+    static extern int SetCurrentProcessExplicitAppUserModelID(string id);
     [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
     private IntPtr Handle=>WinRT.Interop.WindowNative.GetWindowHandle(this);
     public MainWindow()
     {
+        SetCurrentProcessExplicitAppUserModelID("io.github.roylyl.roytools");
+        AppWindow.IsShownInSwitchers=true;
         Title="RoyTools";
         Content=root;
         BindPalette();
@@ -62,8 +69,13 @@ public sealed partial class MainWindow : Window
         var title=Text("RoyTools",13);
         title.HorizontalAlignment=HorizontalAlignment.Center;
         title.FontWeight=FontWeights.SemiBold;
-        var drag=new Grid {Height=40,Background=new SolidColorBrush(Colors.Transparent),Children={SpeedDisplay(),title}};
-        Place(root,drag);SetTitleBar(drag);
+        titleBar.LeftHeader=SpeedDisplay();
+        titleBar.BackRequested+=(_,_)=>Back();
+        Place(root,titleBar);
+        SetTitleBar(titleBar);
+        // Center against the entire window, irrespective of the caption buttons and speed labels.
+        title.IsHitTestVisible=false;
+        Place(root,title);
         nav.IsSettingsVisible=false;
         nav.IsBackButtonVisible=NavigationViewBackButtonVisible.Collapsed;
         nav.IsPaneToggleButtonVisible=false;
@@ -79,7 +91,7 @@ public sealed partial class MainWindow : Window
             nav.MenuItems.Add(entry);
         }
         nav.ItemInvoked+=(_,args)=>{
-            if(args.InvokedItemContainer?.Tag is string tab && initialized) Navigate(tab,true);
+            if(args.InvokedItemContainer?.Tag is string tab && initialized) SelectTab(tab);
         };
         root.SizeChanged+=(_,e)=>{
             bool expand=e.NewSize.Width>=850;
@@ -115,7 +127,7 @@ public sealed partial class MainWindow : Window
         var scale=GetDpiForWindow(Handle)/96.0;
         int Pixels(int n)=>(int)Math.Round(n*scale);
         var area=DisplayArea.GetFromWindowId(AppWindow.Id,DisplayAreaFallback.Primary).WorkArea;
-        int w=Math.Min(Pixels(1120),area.Width),h=Math.Min(Pixels(800),area.Height);
+        int w=Math.Min(Pixels(1260),area.Width),h=Math.Min(Pixels(870),area.Height);
         AppWindow.MoveAndResize(new RectInt32(area.X+(area.Width-w)/2,area.Y+(area.Height-h)/2,w,h));
         if(AppWindow.Presenter is OverlappedPresenter presenter)
         {
@@ -130,8 +142,9 @@ public sealed partial class MainWindow : Window
     private void Reveal()
     {
         showing=true;
-        if(AppWindow.Presenter is OverlappedPresenter {State:OverlappedPresenterState.Minimized} p)p.Restore();
-        AppWindow.Show();Activate();SetForegroundWindow(Handle);
+        if(!AppWindow.IsVisible) AppWindow.Show(true);
+        if(AppWindow.Presenter is OverlappedPresenter {State:OverlappedPresenterState.Minimized} p)p.Restore(true);
+        Activate();SetForegroundWindow(Handle);
         UpdateAwake();
     }
     private void SetIcon(string mode)
@@ -151,7 +164,7 @@ public sealed partial class MainWindow : Window
         Caption();
         Run(()=>Call("desktop","theme",value));
     }
-    private Task SaveWindow()=>Call("window","save",new {route,theme=appearance,keepAwake});
+    private Task SaveWindow()=>Call("window","save",new {route,musicRoute,theme=appearance,keepAwake});
     private Task SetKeepAwake(bool enabled){keepAwake=enabled;UpdateAwake();return SaveWindow();}
     private void UpdateAwake()
     {
@@ -162,10 +175,19 @@ public sealed partial class MainWindow : Window
     {
         fallback=back;
         var label=Text(title,27);label.FontWeight=FontWeights.SemiBold;
-        var header=GridColumns(Auto,Star,Auto);
-        header.Margin=new Thickness(0,0,0,13);
-        if(back!=null)Place(header,Icon("\uE72B","返回",()=>{Back();return Task.CompletedTask;}));
-        Place(header,label,1);page.Children.Add(header);
+        label.Margin=new Thickness(0,0,0,13);
+        page.Children.Add(label);
+    }
+    private static bool IsMusic(string path)=>path=="music"||path.StartsWith("music/",StringComparison.Ordinal);
+    private void SelectTab(string tab)
+    {
+        if(tab=="music"&&IsMusic(route)){saveBrowser=null;browserPositions.Clear();}
+        if(tab!="music"||IsMusic(route)){Navigate(tab,true);return;}
+        history.Clear();
+        foreach(var item in musicHistory.Reverse())history.Push(item);
+        var target=musicRoute;
+        if(target=="music/now"&&CurrentId.Length==0)target=history.TryPop(out var prior)?prior:"music";
+        Navigate(target,back:true);
     }
     private void Back()
     {
@@ -176,9 +198,12 @@ public sealed partial class MainWindow : Window
     }
     private void Navigate(string target,bool reset=false,bool back=false)
     {
+        if(IsMusic(route)&&!IsMusic(target))
+            musicHistory=history.TakeWhile(IsMusic).ToArray();
         if(reset)history.Clear();
         else if(!back && route.Length!=0 && target!=route)history.Push(route);
         route=target;
+        if(IsMusic(route))musicRoute=route;
         var tab=route.Split('/')[0];
         nav.SelectedItem=nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i=>(string)i.Tag==tab);
         if(nav.PaneDisplayMode==NavigationViewPaneDisplayMode.LeftCompact)nav.IsPaneOpen=false;
@@ -188,6 +213,8 @@ public sealed partial class MainWindow : Window
     }
     private void Redraw()
     {
+        saveBrowser?.Invoke();
+        saveBrowser=null;
         StopLogWatch();
         fallback=null;fill=null;musicUpdateView=null;
         page.Children.Clear();viewport.Children.Clear();
@@ -203,6 +230,7 @@ public sealed partial class MainWindow : Window
             else if(route.StartsWith("music"))RenderMusic(route);
             else RenderSettings(route);
         }
+        titleBar.IsBackButtonEnabled=fallback!=null;
         UpdatePlayer();
     }
     private void Fill(UIElement element)

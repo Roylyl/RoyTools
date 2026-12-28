@@ -180,10 +180,9 @@ public sealed partial class MainWindow
         full.RowDefinitions.Add(new(){Height=Star});
         full.RowDefinitions.Add(new(){Height=Auto});
         Place(viewport,full);
-        var header=GridColumns(Auto,Star,Auto);
-        Place(header,Icon("\uE70D","收起播放器",()=>{Back();return Task.CompletedTask;}));
-        var title=Text("正在播放",17);title.FontWeight=FontWeights.SemiBold;Place(header,title,1);
-        Place(header,Icon("\uE712","更多播放选项",()=>TrackMenu(id)),2);
+        var header=GridColumns(Star,Auto);
+        var title=Text("正在播放",17);title.FontWeight=FontWeights.SemiBold;Place(header,title);
+        Place(header,Icon("\uE712","更多播放选项",()=>TrackMenu(id)),1);
         Place(full,header);
         var main=GridColumns(new GridLength(45,GridUnitType.Star),new GridLength(55,GridUnitType.Star));
         main.ColumnSpacing=22;

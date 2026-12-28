@@ -5,6 +5,46 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+test("WinUI封面解码兜底复用播放器的本地图片解码，保留宽高比且不再发出请求", async () => {
+  const ready = Promise.withResolvers(), decoded = Promise.withResolvers();
+  const webp = new Uint8Array([1,2,3]);
+  const png = new Uint8Array([4,5,6]).buffer;
+  let command,closed=false;
+  const roytools = {
+    onCommand(handler) { command=handler; },
+    async music(action,payload) {
+      if(action==="catalog")return {tracks:[]};
+      assert.equal(action,"coverDecoded");
+      decoded.resolve(payload);
+    },
+    media(){},session(){},ready:ready.resolve,notice:ready.reject
+  };
+  const context=vm.createContext({
+    window:{roytools,addEventListener(){}},addEventListener(){},Blob,
+    document:{querySelector:()=>new EventTarget()},
+    localStorage:{getItem:()=>null},
+    async createImageBitmap(blob) {
+      assert.deepEqual(new Uint8Array(await blob.arrayBuffer()),webp);
+      return {width:1200,height:800,close(){closed=true;}};
+    },
+    OffscreenCanvas:class {
+      constructor(w,h){assert.deepEqual([w,h],[900,600]);}
+      getContext(){return {drawImage(){}};}
+      async convertToBlob({type}){assert.equal(type,"image/png");return new Blob([png]);}
+    }
+  });
+  for(const name of ["music-player.js","audio-session.js"]){
+    const filename=path.join(__dirname,"../src/ui",name);
+    vm.runInContext(fs.readFileSync(filename,"utf8"),context,{filename});
+  }
+  await ready.promise;
+  command({action:"decodeCover",value:{token:"ticket",bytes:webp}});
+  const result=await decoded.promise;
+  assert.equal(result.token,"ticket");
+  assert.deepEqual(result.bytes,png);
+  assert.equal(closed,true);
+});
+
 test("原生切歌指令使隐藏播放器切到下一首，再返回原曲", async () => {
   // Three tracks distinguish the two directions even with repeat-all enabled.
   const ids = ["前一首", "原曲", "后一首"];

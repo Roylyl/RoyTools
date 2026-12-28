@@ -13,6 +13,19 @@
       pending:p.hasPendingInsertions,undo:!!p.undoQueue,error:p.error});
     systemCover(p.track?.id);
   }
+  async function pngImage(blob,maxSide) {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const scale = Math.min(1,maxSide / Math.max(bitmap.width,bitmap.height));
+      const canvas = new OffscreenCanvas(Math.max(1,Math.round(bitmap.width*scale)),Math.max(1,Math.round(bitmap.height*scale)));
+      canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
+      return (await canvas.convertToBlob({type:"image/png"})).arrayBuffer();
+    } finally { bitmap.close(); }
+  }
+  async function decodeCover({token,bytes}) {
+    const png = await pngImage(new Blob([bytes]),900).catch(()=>null);
+    await api.music("coverDecoded",{token,bytes:png});
+  }
   let mediaCoverId, coverGeneration = 0, decodedCover;
   async function systemCover(id) {
     if (id === mediaCoverId || !api.mediaCover) return;
@@ -25,13 +38,7 @@
         decodedCover = {source, bytes: (async () => {
           const response = await fetch(source);
           if (!response.ok) throw Error("无法读取当前专辑的封面");
-          const bitmap = await createImageBitmap(await response.blob());
-          try {
-            const scale = Math.min(1,300 / Math.max(bitmap.width,bitmap.height));
-            const canvas = new OffscreenCanvas(Math.max(1,Math.round(bitmap.width*scale)),Math.max(1,Math.round(bitmap.height*scale)));
-            canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);
-            return (await canvas.convertToBlob({type:"image/png"})).arrayBuffer();
-          } finally { bitmap.close(); }
+          return pngImage(await response.blob(),300);
         })()};
       }
       const payload = await decodedCover.bytes;
@@ -71,6 +78,7 @@
         break;
       }
       case "preload": p.preload(); break;
+      case "decodeCover": decodeCover(value).catch(()=>{}); break;
       case "catalog": loadCatalog().catch(e=>api.notice(e.message)); break;
     }
   });

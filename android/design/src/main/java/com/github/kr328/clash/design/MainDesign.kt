@@ -27,7 +27,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     companion object {
         const val TAB_MUSIC = 0
         const val TAB_PROXY = 1
-        const val TAB_FORWARD = 4
         const val TAB_REFRESH = 2
         const val TAB_SETTINGS = 3
     }
@@ -55,7 +54,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
     private val tabTitles = mapOf(
         TAB_MUSIC to "音乐",
         TAB_PROXY to "代理",
-        TAB_FORWARD to "通知转发",
         TAB_REFRESH to "刷新率",
         TAB_SETTINGS to "设置",
     )
@@ -216,7 +214,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 setImageResource(when (index) {
                     TAB_MUSIC -> R.drawable.roytools_nav_music
                     TAB_PROXY -> R.drawable.roytools_tab_proxy
-                    TAB_FORWARD -> R.drawable.roytools_tab_forward
                     TAB_REFRESH -> R.drawable.roytools_tab_refresh
                     else -> R.drawable.roytools_nav_settings
                 })
@@ -290,7 +287,6 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
             if (child.visibility == View.VISIBLE) { (child as? ScrollView)?.scrollTo(0, 0); return }
         }
     }
-    fun showForward(view: View) = showPage(view, TAB_FORWARD)
     fun showRefresh(view: View) = showPage(view, TAB_REFRESH)
     fun request(request: Request) {
         val sent = requests.trySend(request)

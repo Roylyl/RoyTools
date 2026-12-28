@@ -139,37 +139,61 @@ public sealed partial class MainWindow
     }
 
     private Dictionary<string,JsonElement> tracks=new();
-    private readonly Dictionary<string,Task<BitmapImage>> pictures=new();
+    private readonly Dictionary<(string Uri,int Pixels),Task<BitmapImage>> pictures=new();
     private readonly SemaphoreSlim decoding=new(5);
     private void SetCatalog(JsonElement next)
     {
         catalog=next;
         tracks=next.Arr("tracks").ToDictionary(t=>t.Str("id"));
-        pictures.Clear();
+        var current=tracks.Values.Select(t=>t.Str("cover")).ToHashSet();
+        foreach(var key in pictures.Keys.Where(key=>!current.Contains(key.Uri)).ToArray()) pictures.Remove(key);
     }
     private Image Cover(string id,int size)
     {
         var image=new Image{Width=size,Height=size,Stretch=Stretch.UniformToFill};
-        image.Loaded+=(_,_)=>Run(async ()=>{
-            if(image.Source!=null||!tracks.TryGetValue(id,out var t))return;
+        image.Loaded+=(_,_)=>DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,()=>Run(async ()=>{
+            if(!image.IsLoaded||image.Source!=null||!tracks.TryGetValue(id,out var t))return;
             int pixels=size>200?900:size>80?320:120;
-            var key=t.Str("cover",id)+":"+pixels;
-            if(!pictures.TryGetValue(key,out var loading))
+            var resource=t.Str("cover");
+            if(resource.Length==0)return;
+            var key=(resource,pixels);
+            bool first=!pictures.TryGetValue(key,out var loading);
+            if(first)
             {
-                if(pictures.Count>=200) pictures.Remove(pictures.Keys.First());
                 pictures[key]=loading=ReadImage(id,pixels);
             }
-            try {image.Source=await loading;}
+            try
+            {
+                var bitmap=await loading!;
+                if(image.IsLoaded)image.Source=bitmap;
+                if(!first)return;
+                // Don't let full-resolution artwork evict lists or retain hundreds of large bitmaps.
+                var capacity=pixels==900?6:pixels==320?80:200;
+                var cached=pictures.Where(p=>p.Key.Pixels==pixels&&p.Value.IsCompleted).Select(p=>p.Key).ToArray();
+                foreach(var old in cached.Take(cached.Length-capacity))pictures.Remove(old);
+            }
             catch { if(pictures.GetValueOrDefault(key)==loading)pictures.Remove(key); }
-        });
+        }));
         return image;
     }
     private async Task<BitmapImage> ReadImage(string id,int pixels)
     {
+        // A slow network response must not hold a slot needed by an on-disk thumbnail.
+        var path=(await Call("music","coverFile",new {id})).ToString();
+        if(string.IsNullOrEmpty(path))throw new FileNotFoundException();
+        try { return await DecodeImage(path,pixels); }
+        catch(Exception e) when(!ending && e is not FileNotFoundException)
+        {
+            // Windows installations without the optional WebP codec use a local Chromium conversion.
+            var png=(await Call("music","coverPng",new {id})).ToString();
+            return await DecodeImage(png,pixels);
+        }
+    }
+    private async Task<BitmapImage> DecodeImage(string path,int pixels)
+    {
         await decoding.WaitAsync();
         try
         {
-            var path=(await Call("music","coverFile",new {id})).ToString();
             var file=await StorageFile.GetFileFromPathAsync(path);
             using var stream=await file.OpenReadAsync();
             var result=new BitmapImage {DecodePixelWidth=pixels};

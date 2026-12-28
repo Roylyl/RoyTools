@@ -23,7 +23,7 @@ function restorePage(route, catalog, proxy, media) {
   let id;
   try { id=decodeURIComponent(child[2]); } catch { return 'music'; }
   switch (child[1]) {
-    case 'music/album': return catalog?.albums.some(a=>a.trackIds[0]===id) ? route : 'music/albums';
+    case 'music/album': return catalog?.albums.some(a=>a.trackIds.includes(id)) ? route : 'music/albums';
     case 'music/artist': return catalog?.tracks.some(t=>t.artist.includes(id)||t.albumArtist===id) ? route : 'music/tracks';
     case 'music/playlist': return catalog?.playlists.some(p=>p.id===id) ? route : 'music/playlists';
     case 'proxy/nodes': return proxy?.groups.some(g=>g.name===id) ? route : 'proxy/nodes';
@@ -39,10 +39,12 @@ function preferences(folder) {
   return {
     read(legacy={}) {
       const theme=saved.theme??legacy.theme;
-      return {route:saved.route,theme:['light','dark'].includes(theme)?theme:'system',keepAwake:(saved.keepAwake??legacy.keepAwake)!==false};
+      const prefs={route:saved.route,theme:['light','dark'].includes(theme)?theme:'system',keepAwake:(saved.keepAwake??legacy.keepAwake)!==false};
+      if (saved.musicRoute?.startsWith?.('music/')) prefs.musicRoute=saved.musicRoute;
+      return prefs;
     },
     write(value) {
-      const data={route:value.route,theme:value.theme,keepAwake:value.keepAwake};
+      const data={route:value.route,theme:value.theme,keepAwake:value.keepAwake,musicRoute:value.musicRoute};
       saved=data;
       writing=writing.catch(()=>{}).then(()=>atomicWrite(file,JSON.stringify(data)));
       return writing;
@@ -55,14 +57,16 @@ function preferences(folder) {
 // streams carry requests. No localhost server, externally accessible pipe or WebView.
 function createWindow({invoke, log, onExit}) {
   const executable=path.resolve(__dirname,'../build/native/WinUI/RoyTools.UI.exe');
-  const child=spawn(executable,[],{windowsHide:true,stdio:['pipe','pipe','pipe']});
-  let closed=false, ready=false, queuedShow=false;
+  // This is a GUI executable. Do not pass SW_HIDE to its first ShowWindow.
+  const child=spawn(executable,['--hosted'],{stdio:['pipe','pipe','pipe']});
+  let closed=false, ready=false, queuedShow=false, queuedNavigation;
   const write=message=>{
     if (!closed && child.stdin.writable) child.stdin.write(JSON.stringify(message)+'\n');
   };
   function send(event,data) {
     if (ready) write({event,data});
-    else if (event==='show' || event==='navigate') queuedShow={event,data};
+    else if (event==='show') queuedShow=true;
+    else if (event==='navigate') queuedNavigation={event,data};
   }
   child.stdin.on('error',()=>{});
   child.on('error',()=>log('WinUI窗口无法启动，请检查安装文件'));
@@ -79,7 +83,9 @@ function createWindow({invoke, log, onExit}) {
       write({id,value:value??null});
       if(channel==='window'&&action==='init'){
         ready=true;
-        if(queuedShow)write(queuedShow);
+        if(queuedNavigation)write(queuedNavigation);
+        if(queuedShow)write({event:'show'});
+        queuedNavigation=undefined;
         queuedShow=false;
       }
     } catch(error) { write({id,error:error.message || '操作失败'}); }

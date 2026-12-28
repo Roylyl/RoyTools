@@ -43,6 +43,7 @@ async function invokeWindow(channel,action,payload){
       const [catalog,state]=await Promise.all([music.invoke('catalog'),music.invoke('state')]);
       const prefs=settings.read(legacy);
       prefs.route=restorePage(prefs.route,catalog,proxy.state(),media);
+      prefs.musicRoute=restorePage(prefs.musicRoute,catalog,proxy.state(),media);
       return {prefs,catalog,music:state,proxy:proxy.state(),media,queue,speed,version:app.getVersion(),login:loginEnabled(),visible};
     }
     if(action==='hide'){visible=false;return;}
@@ -242,7 +243,8 @@ async function start() {
   const subscriptionFetch=subscriptionTransport(session.fromPartition('roytools-subscriptions'));
   proxy=createProxy({userData,subscriptionFetch,fetchImpl:(url,options)=>session.defaultSession.fetch(url,options),
     log:(...args)=>log('proxy',args.at(-1)),onChange:s=>{view?.send('proxy',s);refreshTray();}});
-  music=createMusic({userData,log:(...args)=>log('music',args.at(-1)),onChange:s=>view?.send('music',s),
+  music=createMusic({userData,sendCover:value=>send('command',{action:'decodeCover',value}),
+    log:(...args)=>log('music',args.at(-1)),onChange:s=>view?.send('music',s),
     fetchImpl:musicNetwork(session.fromPartition('roytools-music-network'),()=>proxy.musicProxy())});
   installPages();
   const bridge=path.resolve(__dirname,'../build/native/RoyTools.Media.exe');
@@ -270,12 +272,14 @@ async function start() {
   trusted('ready',prefs=>{
     legacy=prefs;
     uiReady=true;
-    if(visible)openNative();
+    if(visible)showWindow();
     for (const entry of pendingCommands.splice(0)) command(entry);
   });
   trusted('log',(module,text)=>log(module,text));
   tray=new Tray(trayIcon('off').resize({width:32,height:32}));refreshTray();
-  tray.on('click',()=>tray.popUpContextMenu());
+  // Left-click restores the native window. Electron opens the context menu on right-click.
+  tray.on('click',showWindow);
+  tray.on('double-click',showWindow);
   await win.loadURL(home);
   log('app',loginStart?'以登录项启动':'应用启动');
   if(loginStart && proxy.state().profileId) proxy.invoke('start').catch(error=>log('proxy',error.message));

@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -363,10 +364,16 @@ internal class NativeMusicPlayerPanel(
         if (changedTab) setTab(lyricPage)
         if (changedTrack || previousState?.artwork != nextState.artwork) bindArtwork(nextState.artwork)
         if (previousState == null || changedTrack || previousState.title != nextState.title ||
-            previousState.artist != nextState.artist || previousState.album != nextState.album ||
+            previousState.artist != nextState.artist || previousState.artists != nextState.artists ||
+            previousState.album != nextState.album ||
             previousState.canOpenAlbum != nextState.canOpenAlbum || previousState.favorite != nextState.favorite) {
             coverInfo.bind(nextState)
             lyricsInfo.bind(nextState)
+            for (image in listOf(largeCover, smallCover)) {
+                image.isClickable = nextState.canOpenAlbum
+                image.isFocusable = nextState.canOpenAlbum
+                image.contentDescription = if (nextState.canOpenAlbum) "查看专辑：${nextState.album}" else "当前专辑封面"
+            }
         }
 
         val modeLabel = nextState.modeLabel.ifBlank { when (nextState.mode) {
@@ -587,36 +594,55 @@ internal class NativeMusicPlayerPanel(
             maxLines = if (compact) 1 else 2
             ellipsize = TextUtils.TruncateAt.END
         }
-        private val artist = label(15f, muted).apply {
-            isSingleLine = true
-            ellipsize = TextUtils.TruncateAt.END
+        private val artists = LinearLayout(activity).apply { gravity = Gravity.CENTER_VERTICAL }
+        private val artistScroll = HorizontalScrollView(activity).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addView(artists, FrameLayout.LayoutParams(-2, -2))
         }
+        private var boundArtists: List<String>? = null
         private val album = textButton("") { onAction("album", null) }.apply {
             textSize = 13f
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             setTextColor(muted)
             isSingleLine = true
             ellipsize = TextUtils.TruncateAt.END
-            minHeight = dp(22)
+            minHeight = dp(26)
         }
         private val favorite = iconButton(R.drawable.ic_music_favorite_off, "Apple Music收藏", "favorite")
         val view = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(column().apply {
                 addView(title, LinearLayout.LayoutParams(-1, -2))
-                addView(artist, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
-                addView(album, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(1) })
+                addView(artistScroll, LinearLayout.LayoutParams(-1, -2))
+                addView(album, LinearLayout.LayoutParams(-1, -2))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(12) })
             addView(favorite, LinearLayout.LayoutParams(dp(44), dp(44)))
         }
 
         fun bind(player: MusicPlayerPageState) {
             title.updateText(player.title)
-            artist.updateText(player.artist)
+            if (boundArtists != player.artists) {
+                boundArtists = player.artists
+                artists.removeAllViews()
+                player.artists.forEachIndexed { index, name ->
+                    if (index != 0) artists.addView(label(15f, muted).apply { text = " & " })
+                    artists.addView(textButton(name) { onAction("artist", name) }.apply {
+                        textSize = 15f
+                        setTextColor(muted)
+                        isSingleLine = true
+                        minHeight = dp(28)
+                        contentDescription = "查看歌手：$name"
+                    })
+                }
+                artistScroll.scrollTo(0, 0)
+                artistScroll.visibility = if (player.artists.isEmpty()) View.GONE else View.VISIBLE
+            }
             album.updateText(player.album)
             album.visibility = if (player.album.isBlank()) View.GONE else View.VISIBLE
             album.isEnabled = player.canOpenAlbum
             album.isClickable = player.canOpenAlbum
+            album.isFocusable = player.canOpenAlbum
             favorite.isSelected = player.favorite
             favorite.contentDescription = if (player.favorite) "Apple Music已喜欢" else "Apple Music未喜欢"
             favorite.setImageResource(if (player.favorite) R.drawable.ic_music_favorite_on else R.drawable.ic_music_favorite_off)
@@ -678,7 +704,7 @@ internal class NativeMusicPlayerPanel(
         background = rounded(coverPlaceholder, radius)
         clipToOutline = true
         scaleType = ImageView.ScaleType.CENTER_CROP
-        contentDescription = "当前专辑封面"
+        setOnClickListener { if (state?.canOpenAlbum == true) onAction("album", null) }
     }
 
     private fun textButton(title: String, action: () -> Unit) = Button(activity).apply {
