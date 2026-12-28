@@ -4,7 +4,7 @@ import UIKit
 @main
 @MainActor
 struct RoyToolsApp: App {
-    private enum Destination: CaseIterable, Identifiable {
+    private enum Destination: String, CaseIterable, Identifiable {
         case music, proxy, settings
 
         var id: Self { self }
@@ -23,7 +23,8 @@ struct RoyToolsApp: App {
     @State private var player = MusicPlayer.shared
     @State private var catalog = MusicCatalogStore.shared
     @State private var vpn = VPNController.shared
-    @State private var destination: Destination = .music
+    @AppStorage("lastDestination") private var destination: Destination = .music
+    @State private var musicNavigation = MusicNavigation(defaults: .standard)
     @State private var showsPlayer = false
     @State private var showsWidgetNodes = false
     @State private var showsLaunchTransition = true
@@ -38,6 +39,7 @@ struct RoyToolsApp: App {
     var body: some Scene {
         WindowGroup {
             LaunchTransition(isPresented: $showsLaunchTransition) { content }
+                .modifier(MusicSessionLifecycle(catalog: catalog, player: player))
                 .preferredColorScheme(appearance.colorScheme)
                 .fullScreenCover(isPresented: $showsPlayer) {
                     NowPlayingView(player: player, catalog: catalog)
@@ -123,7 +125,8 @@ struct RoyToolsApp: App {
     private func screen(for tab: Destination) -> some View {
         switch tab {
         case .music:
-            MusicView(catalog: catalog, player: player)
+            MusicView(catalog: catalog, player: player, navigation: musicNavigation,
+                      isSelected: destination == .music)
         case .proxy:
             NavigationStack {
                 ProxyView(vpn: vpn)

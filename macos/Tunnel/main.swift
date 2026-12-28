@@ -21,6 +21,7 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
     private let proxyState = URL(fileURLWithPath: "/private/var/db/com.roylyl.tools.mac.proxy/state.plist")
     private var connectedOwners: Set<UUID> = []
     private var running: Session?
+    private var tunnelStopReplies: [(String?) -> Void] = []
     private var dns: MacTunnelDNS?
     private var systemProxyOwner: UUID?
     private var managedServiceID: String?
@@ -76,7 +77,7 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
         return true
     }
 
-    private func start(_ profile: Data, input: FileHandle, output: FileHandle, owner: UUID,
+    private func start(input: FileHandle, output: FileHandle, owner: UUID,
                        reply: @escaping (String?) -> Void) {
         queue.async {
             defer {
@@ -86,12 +87,12 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
             do {
                 guard self.connectedOwners.contains(owner) else { throw ServiceError("代理连接已关闭。") }
                 guard self.running == nil else { throw ServiceError("已有TUN会话正在运行，请先关闭该会话。") }
-                guard self.systemProxyOwner == nil else {
-                    throw ServiceError("系统代理仍在运行，请关闭后再启动TUN。")
+                if let current = self.systemProxyOwner, current != owner {
+                    throw ServiceError("系统代理由其他会话管理。")
                 }
-                guard (1...(32 << 20)).contains(profile.count) else { throw ServiceError("TUN配置大小无效。") }
-                try self.restoreSystemProxy()
-                let process = try self.launch(profile, input: input, output: output)
+                // During handover, keep the same client's proxy lease until TUN and DNS are ready.
+                if self.systemProxyOwner == nil { try self.restoreSystemProxy() }
+                let process = try self.launch(input: input, output: output)
                 self.running = Session(owner: owner, process: process)
                 reply(nil)
             } catch {
@@ -112,7 +113,7 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
         else { throw ServiceError("RoyTools或其辅助程序的签名无效。") }
     }
 
-    private func launch(_ profile: Data, input: FileHandle, output: FileHandle) throws -> Process {
+    private func launch(input: FileHandle, output: FileHandle) throws -> Process {
         try verifySignedApp()
         var directoryTemplate = Array("/private/var/tmp/roytools-tun.XXXXXX".utf8CString)
         let directory = directoryTemplate.withUnsafeMutableBufferPointer { buffer in
@@ -134,22 +135,13 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
                   let stagedCore,
                   SecStaticCodeCheckValidity(stagedCore, [], expectedCore) == errSecSuccess
             else { throw ServiceError("Mihomo TUN核心的签名无效。") }
-            let config = directory.appendingPathComponent("start.json")
-            try profile.write(to: config)
-            let geoData = app.appendingPathComponent("Contents/Resources/GeoData", isDirectory: true)
-            for name in ["geoip.metadb", "geoip.dat", "geosite.dat", "ASN.mmdb", "Country.mmdb"] {
-                let file = geoData.appendingPathComponent(name)
-                if let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                   values.isRegularFile == true, values.isSymbolicLink != true {
-                    try FileManager.default.copyItem(at: file, to: directory.appendingPathComponent(name))
-                }
-            }
-
+            // The privileged bridge only forwards to the fixed user-mode listener.
+            // Profiles, rules and credentials stay in the ordinary user's process.
             let process = Process()
             process.executableURL = core
             process.currentDirectoryURL = directory
             process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": directory.path, "TMPDIR": directory.path]
-            process.arguments = ["-config", config.path, "-data-dir", directory.path,
+            process.arguments = ["-data-dir", directory.path,
                                  "-port", String(MacTUNServiceInfo.proxyPort), "-parent-pipe", "-tun"]
             process.standardInput = input
             process.standardOutput = output
@@ -161,6 +153,9 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
                     self.dns = nil
                     self.running = nil
                     try? FileManager.default.removeItem(at: directory)
+                    let replies = self.tunnelStopReplies
+                    self.tunnelStopReplies.removeAll()
+                    replies.forEach { $0(nil) }
                     self.retireIfIdle()
                 }
             }
@@ -169,6 +164,18 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
         } catch {
             try? FileManager.default.removeItem(at: directory)
             throw error
+        }
+    }
+
+    private func stopTunnel(owner: UUID, reply: @escaping (String?) -> Void) {
+        queue.async {
+            guard let session = self.running else { reply(nil); return }
+            guard session.owner == owner else { reply("TUN由其他会话管理。"); return }
+            self.tunnelStopReplies.append(reply)
+            self.dns?.close()
+            self.dns = nil
+            // Acknowledge only from the termination handler, after the utun routes go away.
+            if session.process.isRunning { session.process.terminate() }
         }
     }
 
@@ -182,7 +189,7 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
                 self.dns = try MacTunnelDNS(interfaceName: interfaceName)
                 reply(nil)
             } catch {
-                reply("无法为TUN设置临时DNS，代理已停止。")
+                reply("无法为TUN设置临时DNS。")
             }
         }
     }
@@ -191,15 +198,21 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
         queue.async {
             do {
                 guard self.connectedOwners.contains(owner) else { throw ServiceError("代理连接已关闭。") }
+                if let current = self.running, current.owner != owner {
+                    throw ServiceError("TUN由其他会话管理。")
+                }
                 if let activeOwner = self.systemProxyOwner, activeOwner != owner {
                     throw ServiceError("系统代理由另一窗口的会话管理，请先关闭对应会话。")
                 }
                 if enabled {
-                    guard self.running == nil else { throw ServiceError("TUN仍在运行，请关闭后再启动系统代理。") }
-                    if self.systemProxyOwner == nil { try self.enableSystemProxy(owner: owner) }
+                    if self.systemProxyOwner == nil {
+                        try self.enableSystemProxy(owner: owner)
+                    } else {
+                        try self.renewSystemProxy()
+                    }
                 } else {
-                    self.stopObservingNetwork()
                     try self.restoreSystemProxy()
+                    self.stopObservingNetwork()
                     self.systemProxyOwner = nil
                 }
                 reply(nil)
@@ -255,28 +268,36 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
         networkRetry?.cancel()
         networkRetry = nil
         do {
-            let preferences = try systemPreferences()
-            guard let (current, _) = currentNetworkService(preferences), current != managedServiceID else {
-                networkRetryDelay = 2
-                return
-            }
-            // Restore the old service before taking a snapshot of the new one.
-            // A failed restore keeps its snapshot for the next attempt and for explicit quit.
-            managedServiceID = nil
-            try restoreSystemProxy()
-            do {
-                managedServiceID = try activate(port: MacTUNServiceInfo.proxyPort, state: proxyState,
-                                                preferences: preferences)
-            } catch {
-                try? restoreSystemProxy()
-                throw error
-            }
+            try renewSystemProxy()
             networkRetryDelay = 2
         } catch {
             let retry = DispatchWorkItem { [weak self] in self?.primaryNetworkChanged() }
             networkRetry = retry
             queue.asyncAfter(deadline: .now() + .seconds(networkRetryDelay), execute: retry)
             networkRetryDelay = min(60, networkRetryDelay * 2)
+        }
+    }
+
+    private func renewSystemProxy() throws {
+        let preferences = try systemPreferences()
+        // A missing primary interface is a temporary outage. Keep the lease and
+        // recovery file, and retry even if macOS misses the next path event.
+        guard let (current, _) = currentNetworkService(preferences) else {
+            throw ServiceError("等待网络恢复")
+        }
+        if current == managedServiceID, try hasProxyState() {
+            try refreshProxyLease(serviceID: current, port: MacTUNServiceInfo.proxyPort,
+                                  state: proxyState, preferences: preferences)
+            return
+        }
+        managedServiceID = nil
+        try restoreSystemProxy()
+        do {
+            managedServiceID = try activate(port: MacTUNServiceInfo.proxyPort, state: proxyState,
+                                            preferences: preferences)
+        } catch {
+            try? restoreSystemProxy()
+            throw error
         }
     }
 
@@ -352,8 +373,12 @@ private final class TUNService: NSObject, NSXPCListenerDelegate {
             self.owner = owner
         }
 
-        func start(_ profile: Data, input: FileHandle, output: FileHandle, reply: @escaping (String?) -> Void) {
-            service.start(profile, input: input, output: output, owner: owner, reply: reply)
+        func start(input: FileHandle, output: FileHandle, reply: @escaping (String?) -> Void) {
+            service.start(input: input, output: output, owner: owner, reply: reply)
+        }
+
+        func stopTunnel(reply: @escaping (String?) -> Void) {
+            service.stopTunnel(owner: owner, reply: reply)
         }
 
         func configureDNS(_ interfaceName: String, reply: @escaping (String?) -> Void) {

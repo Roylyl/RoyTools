@@ -106,10 +106,17 @@ private struct MiniPlayerPlacement<Content: View>: View {
 }
 
 struct NowPlayingView: View {
+    #if !targetEnvironment(macCatalyst)
     private enum Pane: String, CaseIterable {
         case cover = "封面"
         case lyrics = "歌词"
     }
+
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .body) private var paneWidth = 176.0
+    @AppStorage("music.nowPlayingPane") private var pane = Pane.cover
+    #endif
 
     private enum Detail: String, Identifiable {
         case queue, sleep, audio
@@ -117,16 +124,12 @@ struct NowPlayingView: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let player: MusicPlayer
     let catalog: MusicCatalogStore
-    @ScaledMetric(relativeTo: .body) private var paneWidth = 176.0
     @AppStorage(MusicCache.keepScreenOnKey) private var keepScreenOn = true
-    @AppStorage("music.nowPlayingPane") private var pane = Pane.cover
     @State private var scrubPosition: Double?
     @State private var detail: Detail?
-    @State private var destination: MusicLibraryDestination?
+    @State private var navigation = MusicNavigation()
     @State private var favoriteNotice = 0
     @State private var previousIdleTimer: Bool?
 
@@ -135,15 +138,8 @@ struct NowPlayingView: View {
         return catalog.catalog?.favoriteTrackIDs.contains(id) == true
     }
 
-    private var usesAdaptiveLayout: Bool {
-        #if targetEnvironment(macCatalyst)
-        if pane == .lyrics { return true }
-        #endif
-        return UIDevice.current.userInterfaceIdiom == .pad
-    }
-
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigation.path) {
             VStack(spacing: 0) { playerContent }
             .navigationTitle("正在播放")
             .navigationBarTitleDisplayMode(.inline)
@@ -172,10 +168,8 @@ struct NowPlayingView: View {
                     }
                 }
             }
-            .navigationDestination(item: $destination) {
-                if let current = catalog.catalog {
-                    MusicLibraryDestinationView(destination: $0, catalog: current, player: player)
-                }
+            .navigationDestination(for: MusicPage.self) { page in
+                MusicPageView(page: page, catalog: catalog, player: player, navigation: navigation)
             }
             .onChange(of: player.playbackID) { _, _ in scrubPosition = nil }
             .onAppear {
@@ -195,7 +189,12 @@ struct NowPlayingView: View {
     @ViewBuilder
     private var playerContent: some View {
         if let track = player.track {
-            if usesAdaptiveLayout {
+            #if targetEnvironment(macCatalyst)
+            GeometryReader { geometry in
+                macPlayerLayout(for: track, size: geometry.size)
+            }
+            #else
+            if UIDevice.current.userInterfaceIdiom == .pad {
                 GeometryReader { geometry in
                     let size = geometry.size
                     if pane == .lyrics, size.width >= 680, size.height >= 390,
@@ -208,9 +207,42 @@ struct NowPlayingView: View {
             } else {
                 playerLayout(for: track)
             }
+            #endif
         }
     }
 
+    #if targetEnvironment(macCatalyst)
+    private func macPlayerLayout(for track: MusicTrack, size: CGSize) -> some View {
+        let compact = size.height < 500 || size.width < 740
+        let inset: CGFloat = compact ? 16 : 32
+        let gap: CGFloat = compact ? 20 : 40
+        let width = min(1120, max(0, size.width - 2 * inset))
+        let height = max(0, size.height - (compact ? 16 : 48))
+        let edge = max(0, min((width - gap) * 0.42, height - 130))
+
+        return HStack(alignment: .top, spacing: gap) {
+            VStack(alignment: .leading, spacing: compact ? 12 : 18) {
+                MusicCover(url: track.coverURL, edge: nil)
+                    .frame(width: edge, height: edge)
+                trackDetails(track, albumFirst: true)
+            }
+            .frame(width: edge)
+            .modifier(MusicFavoriteNotice(trigger: favoriteNotice))
+
+            VStack(spacing: compact ? 8 : 16) {
+                MusicLyricsView(track: track, player: player, compactStatus: true)
+                    .padding(.horizontal, compact ? 12 : 20)
+                    .background(Color(uiColor: .tertiarySystemFill))
+                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                controlPanel(for: track, compact: compact, bottomClearance: compact ? 12 : 18)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: 620)
+        }
+        .frame(width: width, height: min(height, edge + (compact ? 132 : 156)), alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    #else
     private func wideLyricsLayout(for track: MusicTrack, availableSize: CGSize) -> some View {
         let inset: CGFloat = availableSize.width >= 900 ? 40 : 28
         let contentWidth = min(920, availableSize.width - inset * 2)
@@ -277,9 +309,13 @@ struct NowPlayingView: View {
         .frame(maxWidth: .infinity)
     }
 
+    #endif
+
     private func controlPanel(for track: MusicTrack, compact: Bool, bottomClearance: CGFloat) -> some View {
         VStack(spacing: compact ? 6 : 12) {
+            #if !targetEnvironment(macCatalyst)
             if pane == .cover { trackDetails(track) }
+            #endif
             playbackError
             MusicQueueFeedback(player: player)
             timeline
@@ -294,6 +330,7 @@ struct NowPlayingView: View {
         }
     }
 
+    #if !targetEnvironment(macCatalyst)
     private var paneSelector: some View {
         Picker("显示内容", selection: $pane) {
             ForEach(Pane.allCases, id: \.self) { option in
@@ -324,6 +361,8 @@ struct NowPlayingView: View {
         }
     }
 
+    #endif
+
     private func trackDetails(_ track: MusicTrack, showsThumbnail: Bool = false, albumFirst: Bool = false) -> some View {
         HStack(alignment: albumFirst ? .top : .center, spacing: 12) {
             if showsThumbnail {
@@ -352,7 +391,7 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func trackAlbum(_ track: MusicTrack, small: Bool) -> some View {
         if !track.album.isEmpty {
-            Button(track.album) { destination = .album(track.albumID) }
+            Button(track.album) { navigation.path.append(.album(track.albumID)) }
                 .font(small ? .caption : .subheadline)
                 .lineLimit(1).buttonStyle(.plain).foregroundStyle(.secondary)
         }
@@ -401,13 +440,13 @@ struct NowPlayingView: View {
             MusicTrackShareLink(track: track, title: "分享")
             Button("下载", systemImage: "arrow.down.circle") { MusicDownloads.shared.start([track]) }
             Button("定时关闭", systemImage: "timer") { detail = .sleep }
-            Button("查看专辑", systemImage: "rectangle.stack") { destination = .album(track.albumID) }
+            Button("查看专辑", systemImage: "rectangle.stack") { navigation.path.append(.album(track.albumID)) }
             if track.artists.count == 1, let artist = track.artists.first {
-                Button("查看歌手", systemImage: "person") { destination = .artist(artist) }
+                Button("查看歌手", systemImage: "person") { navigation.path.append(.artist(artist)) }
             } else if !track.artists.isEmpty {
                 Menu("查看歌手", systemImage: "person") {
                     ForEach(track.artists, id: \.self) { artist in
-                        Button(artist) { destination = .artist(artist) }
+                        Button(artist) { navigation.path.append(.artist(artist)) }
                     }
                 }
             }

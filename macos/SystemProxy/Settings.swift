@@ -130,6 +130,40 @@ private func saveNetworkChanges(_ preferences: SCPreferences) throws {
     }
 }
 
+// Keep the original recovery snapshot when macOS resets a returning service.
+// A newly configured proxy or PAC belongs to somebody else. Leave it intact.
+func refreshProxyLease(serviceID: String, port: UInt16, state: URL, preferences: SCPreferences) throws {
+    let snapshot = try Snapshot.read(from: state)
+    guard snapshot.serviceID == serviceID, snapshot.port == port else {
+        throw ProxyError("Proxy service changed while restoring its lease")
+    }
+    try withNetworkLock(preferences) {
+        guard let (id, service) = currentNetworkService(preferences), id == serviceID else {
+            throw ProxyError("Network service is changing")
+        }
+        let type = kSCNetworkProtocolTypeProxies
+        var proxy = SCNetworkServiceCopyProtocol(service, type)
+        let current = proxy.flatMap { SCNetworkProtocolGetConfiguration($0) as? Settings } ?? [:]
+        let desired = desiredSettings(port: port)
+        guard managedKeys.contains(where: { !sameValue(current[$0], desired[$0]) }) else { return }
+        for field in managedKeys + pacSources {
+            let value = current[field]
+            if value == nil || sameValue(value, desired[field]) || sameValue(value, snapshot.original[field]) { continue }
+            if protocols.contains(where: { $0.enabled == field }) && sameValue(value, 0) { continue }
+            return
+        }
+        if proxy == nil, SCNetworkServiceAddProtocolType(service, type) {
+            proxy = SCNetworkServiceCopyProtocol(service, type)
+        }
+        var updated = current
+        for field in managedKeys { updated[field] = desired[field] }
+        guard let proxy, SCNetworkProtocolSetConfiguration(proxy, updated as CFDictionary) else {
+            throw ProxyError("Could not renew system proxy settings")
+        }
+        try saveNetworkChanges(preferences)
+    }
+}
+
 @discardableResult
 func activate(port: UInt16, state: URL, preferences: SCPreferences) throws -> String {
     try withNetworkLock(preferences) {

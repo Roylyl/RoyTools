@@ -4,7 +4,6 @@ import Foundation
 
 final class MacProxyProcess: @unchecked Sendable {
     private let pid: pid_t?
-    private let connection: MacTUNConnection?
     private let control: FileHandle
     private let output: FileHandle
     private let writes = DispatchQueue(label: "com.roylyl.tools.mac.proxy-pipe")
@@ -39,30 +38,21 @@ final class MacProxyProcess: @unchecked Sendable {
         try? input.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
         pid = child
-        connection = nil
         control = input.fileHandleForWriting
         self.output = output.fileHandleForReading
     }
 
-    init(control: FileHandle, output: FileHandle, connection: MacTUNConnection) throws {
+    init(control: FileHandle, output: FileHandle) throws {
         guard fcntl(control.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         pid = nil
-        self.connection = connection
         self.control = control
         self.output = output
     }
 
     func stop() {
         try? control.close()
-        connection?.invalidate()
-    }
-
-    @MainActor
-    func configureTUNDNS(interface: String) async throws {
-        guard let connection else { throw VPNError.sessionUnavailable }
-        try await connection.configureDNS(interface)
     }
 
     func send(_ data: Data) async throws {

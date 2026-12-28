@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -48,6 +49,8 @@ var (
 		groupOrder []string
 		proxyNodes []string
 		profileID  string
+		source     string
+		overrides  map[string]string
 		selected   string
 	}
 )
@@ -159,17 +162,23 @@ func applyProfile(input []byte) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := coreconfig.ParseRawConfig(raw)
-	if err != nil {
-		// Preserve context without returning subscription secrets, URLs or node auth.
-		return errors.New("Mihomo could not load the subscription or generated rules")
-	}
-	for name, provider := range cfg.RuleProviders {
-		if len(name) >= len("roytools-") && name[:len("roytools-")] == "roytools-" {
-			if err := provider.Initial(); err != nil {
-				return fmt.Errorf("cannot load repository rule provider %q", name)
+	// Only a changed subscription needs new proxy objects, DNS and providers.
+	// ApplyConfig suspends inbound traffic while those resources initialize.
+	var full *coreconfig.Config
+	if machine.profileID != request.ProfileID || machine.source != request.SubscriptionYAML {
+		cfg, err := coreconfig.ParseRawConfig(raw)
+		if err != nil {
+			// Preserve context without returning subscription secrets, URLs or node auth.
+			return errors.New("Mihomo could not load the subscription or generated rules")
+		}
+		for name, provider := range cfg.RuleProviders {
+			if len(name) >= len("roytools-") && name[:len("roytools-")] == "roytools-" {
+				if err := provider.Initial(); err != nil {
+					return fmt.Errorf("cannot load repository rule provider %q", name)
+				}
 			}
 		}
+		full = cfg
 	}
 	music := machine.music
 	if request.Mode == "music" && music == nil {
@@ -199,7 +208,18 @@ func applyProfile(input []byte) error {
 			}
 		}
 	}
-	if target := cfg.Proxies[selection.target]; target != nil && target.Type() == C.Selector &&
+	if full != nil {
+		executor.ApplyConfig(full, true)
+	} else if err := replaceRouting(raw); err != nil {
+		if music != nil && music != machine.music {
+			music.listener.Close()
+		}
+		if lan != nil && lan != machine.lan {
+			lan.listener.Close()
+		}
+		return err
+	}
+	if target := tunnel.Proxies()[selection.target]; target != nil && target.Type() == C.Selector &&
 		request.SelectedNode != "" && request.SelectedGroup == selection.target &&
 		(request.Mode != "default" || request.GroupSelections == nil) {
 		previous[request.SelectedGroup] = request.SelectedNode
@@ -209,12 +229,30 @@ func applyProfile(input []byte) error {
 			previous[name] = node
 		}
 	}
-	executor.ApplyConfig(cfg, true)
+	if full == nil {
+		// An explicit reset should also restore a provider's default-selected.
+		for name := range machine.overrides {
+			if _, keep := previous[name]; keep {
+				continue
+			}
+			switch selector := proxyGroup(name).(type) {
+			case *outboundgroup.Selector:
+				selector.ResetSelection()
+			case outboundgroup.SelectAble:
+				selector.ForceSet("")
+			}
+		}
+	}
 	for name, node := range previous {
+		if full == nil && machine.overrides[name] == node {
+			continue
+		}
 		if selector, ok := proxyGroup(name).(outboundgroup.SelectAble); ok {
 			_ = selector.Set(node)
 		}
 	}
+	machine.overrides = previous
+	machine.source = request.SubscriptionYAML
 	if request.Mode != "music" && music != nil {
 		music.listener.Close()
 		music = nil
@@ -232,6 +270,27 @@ func applyProfile(input []byte) error {
 		machine.selected = selection.target
 	}
 	return nil
+}
+
+// Only the versioned files referenced by the generated overlay belong to
+// RoyTools. The subscription's existing providers (including remote ones)
+// retain their contents, update schedules and current selections.
+func replaceRouting(raw *coreconfig.RawConfig) error {
+	local := make(map[string]map[string]any)
+	for _, rule := range raw.RoyToolsProxyRules {
+		fields := strings.SplitN(rule, ",", 3)
+		if len(fields) != 3 || fields[0] != "RULE-SET" {
+			continue
+		}
+		name := fields[1]
+		provider := raw.RuleProvider[name]
+		path, ok := provider["path"].(string)
+		if !ok || !tunnel.IsRoyToolsProvider(name) || !filepath.IsLocal(path) {
+			return errors.New("invalid repository rule provider")
+		}
+		local[name] = provider
+	}
+	return coreconfig.ApplyRoyToolsRouting(raw.Mode, raw.RoyToolsProxyRules, local, raw.RoyToolsFallback, raw.RoyToolsForceGlobal)
 }
 
 func makeMusicListener() (*musicListener, error) {
@@ -337,6 +396,8 @@ func stopCore() {
 	machine.groupOrder = nil
 	machine.proxyNodes = nil
 	machine.profileID = ""
+	machine.source = ""
+	machine.overrides = nil
 	machine.selected = ""
 }
 

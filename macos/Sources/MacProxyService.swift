@@ -1,10 +1,11 @@
 #if ROYTOOLS_MAC_PROXY
 import Foundation
 import Observation
+import Network
 
 @MainActor
 @Observable
-final class MacProxyService {
+final class MacProxyService: MacProxyHandoff {
     private struct Reply: Decodable {
         let id: Int
         let reply: RoyToolsTunnelReply
@@ -43,14 +44,20 @@ final class MacProxyService {
     private let port = 17897
     @ObservationIgnored private var requestID = 0
     @ObservationIgnored private var core: RunningProcess?
-    @ObservationIgnored private var systemProxy: MacTUNConnection?
-    @ObservationIgnored private var exitCleanup: Task<Void, Never>?
+    @ObservationIgnored private var bridge: RunningProcess?
+    @ObservationIgnored private var lease: MacTUNConnection?
+    @ObservationIgnored private var leaseID: UUID?
+    @ObservationIgnored private var configuration: RoyToolsTunnelConfiguration?
+    @ObservationIgnored private var activity: NSObjectProtocol?
+    @ObservationIgnored private var pathMonitor: NWPathMonitor?
+    @ObservationIgnored private var pathRefresh: Task<Void, Never>?
     @ObservationIgnored var onUnexpectedExit: (() -> Void)?
     @ObservationIgnored private var activeTransport: MacProxyTransport? {
         didSet {
             if activeTransport != oldValue { MacMenuBridge.publishActiveProxy(activeTransport) }
         }
     }
+    private(set) var offline = false
     private var rootRecoveryPending = false
     private let manager = FileManager.default
     let authorization = MacProxyAuthorization.shared
@@ -60,6 +67,10 @@ final class MacProxyService {
     private var legacyRecoveryPending: Bool { manager.fileExists(atPath: stateFile.path) }
     var hasRecovery: Bool { legacyRecoveryPending || rootRecoveryPending }
     var isRunning: Bool { core?.finished == false }
+    var isAttached: Bool {
+        isRunning && lease != nil && activeTransport != nil &&
+            (activeTransport != .tun || bridge?.finished == false)
+    }
 
     func prepareForStart(allowUserInteraction: Bool) async throws {
         guard !authorization.isRepairing else { throw VPNError.transition }
@@ -78,112 +89,216 @@ final class MacProxyService {
         }
     }
 
-    func start(_ configuration: RoyToolsTunnelConfiguration, transport: MacProxyTransport) async throws -> RoyToolsTunnelReply {
-        await exitCleanup?.value
-        guard core?.finished != false else { throw VPNError.providerRejected("上一个代理会话仍在退出，请稍后重试。") }
-        try manager.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let profile = try JSONEncoder().encode(configuration)
-        let process: RunningProcess
-        switch transport {
-        case .system:
-            try prepareGeoData()
-            let input = home.appending(path: "active-config.json")
-            try profile.write(to: input, options: .atomic)
-            try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: input.path)
-            defer { try? manager.removeItem(at: input) }
-            process = try launch("RoyToolsMacCore", ["-config", input.path, "-data-dir", home.path, "-port", String(port), "-parent-pipe"])
-            // The child reads the configuration before it reports readiness.
-            core = process
-            return try await finishStart(process, transport: transport)
-        case .tun:
-            process = try await RunningProcess(MacTUNClient.start(profile))
-        }
-        core = process
-        return try await finishStart(process, transport: transport)
-    }
-
-    private func finishStart(_ process: RunningProcess, transport: MacProxyTransport) async throws -> RoyToolsTunnelReply {
+    func start(_ config: RoyToolsTunnelConfiguration, transport: MacProxyTransport) async throws -> RoyToolsTunnelReply {
+        guard configuration == nil else { throw VPNError.transition }
+        configuration = config
         do {
-            if transport == .tun {
-                try await waitFor("ROYTOOLS_TUN=on", from: process, timeout: 50,
-                                  message: "TUN启动失败，请检查网络连接和代理配置。")
-            }
-            try await waitFor("ROYTOOLS_PROXY_PORT=\(port)", from: process, timeout: 50, message: "本机Mihomo启动失败，请检查配置或端口。")
-            let reply = try await request("status", timeout: 5)
-            if transport == .tun {
-                guard let interface = process.tunnelInterface else {
-                    throw VPNError.providerRejected("Mihomo TUN未返回有效的虚拟网卡。")
-                }
-                try await process.child.configureTUNDNS(interface: interface)
-            } else {
-                let connection = try MacTUNConnection()
-                systemProxy = connection
-                try await connection.setSystemProxy(true)
-            }
-            rootRecoveryPending = false
-            // The selected transport becomes effective only after its system settings have been applied.
-            guard !process.finished else { throw VPNError.sessionUnavailable }
-            activeTransport = transport
-            process.onExit = { [weak self] ended in self?.coreDidExit(ended) }
+            let reply = try await recover(transport: transport)
+            // Keep the counter timer and service pipe responsive while the window is hidden.
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                              reason: "RoyTools代理转发与流量统计")
+            observeNetwork()
             return reply
         } catch {
-            // Keep recovery data if the system settings have already changed.
-            systemProxy?.invalidate()
-            systemProxy = nil
+            // The service owns its recovery snapshot. Never block another start
+            // on a second settings restore when the original acquisition failed.
+            try? await endSession()
+            throw error
+        }
+    }
+
+    private func startCore(_ config: RoyToolsTunnelConfiguration) async throws {
+        try manager.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try prepareGeoData()
+        let input = home.appending(path: "active-config.json")
+        try JSONEncoder().encode(config).write(to: input, options: .atomic)
+        defer { try? manager.removeItem(at: input) }
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: input.path)
+        let process = try launch("RoyToolsMacCore", ["-config", input.path, "-data-dir", home.path, "-port", String(port), "-parent-pipe"])
+        core = process
+        do {
+            try await waitFor("ROYTOOLS_PROXY_PORT=\(port)", from: process, timeout: 50,
+                              message: "本机Mihomo启动失败，请检查配置或端口。")
+        } catch {
             process.child.stop()
+            throw error
+        }
+        process.onExit = { [weak self] ended in
+            guard let self, self.core === ended else { return }
+            self.handoffNeedsRecovery()
+        }
+    }
+
+    // Ordinary path changes never come here. Only replace a process that actually exited.
+    func recover(transport: MacProxyTransport) async throws -> RoyToolsTunnelReply {
+        guard let configuration else { throw VPNError.sessionUnavailable }
+        if !isRunning { try await startCore(configuration) }
+        let reply = try await request("status", timeout: 5)
+        let id = UUID()
+        let connection = try MacTUNConnection { [weak self] in
+            Task { @MainActor in
+                guard let self, self.leaseID == id else { return }
+                self.handoffNeedsRecovery()
+            }
+        }
+        lease = connection
+        leaseID = id
+        do {
+            switch transport {
+            case .system:
+                try await setSystemProxy(true)
+                // An interrupted TUN may have left the live core bound to the old uplink.
+                _ = try await request("releaseTun", timeout: 5)
+            case .tun:
+                try await attachTunnel()
+            }
+            guard isRunning, leaseID == id, transport != .tun || bridge?.finished == false else {
+                throw VPNError.sessionUnavailable
+            }
+            activeTransport = transport
+            return reply
+        } catch {
+            invalidateLease()
             await refreshRecoveryState()
             throw error
         }
     }
 
-    private func coreDidExit(_ process: RunningProcess) {
-        guard core === process else { return }
+    func switchTransport(to target: MacProxyTransport) async throws {
+        guard let current = activeTransport, let id = leaseID, isRunning else { throw VPNError.sessionUnavailable }
+        guard target != current else { return }
+        try await handoff(to: target)
+        guard isRunning, leaseID == id, target != .tun || bridge?.finished == false else {
+            handoffNeedsRecovery()
+            throw VPNError.sessionUnavailable
+        }
+        activeTransport = target
+    }
+
+    func setSystemProxy(_ enabled: Bool) async throws {
+        guard let lease else { throw VPNError.sessionUnavailable }
+        try await lease.setSystemProxy(enabled)
+        rootRecoveryPending = false
+    }
+
+    func attachTunnel() async throws {
+        guard let lease, bridge == nil else { throw VPNError.sessionUnavailable }
+        do {
+            _ = try await request("prepareTun", timeout: 8)
+            let process = try await RunningProcess(lease.openTunnel())
+            bridge = process
+            try await waitFor("ROYTOOLS_TUN=on", from: process, timeout: 20,
+                              message: "TUN启动失败，请检查网络连接。")
+            guard let interface = process.tunnelInterface else {
+                throw VPNError.providerRejected("Mihomo TUN未返回有效的虚拟网卡。")
+            }
+            try await lease.configureDNS(interface)
+            guard !process.finished, self.lease === lease, isRunning else { throw VPNError.sessionUnavailable }
+            process.onExit = { [weak self] ended in
+                guard let self, self.bridge === ended else { return }
+                self.handoffNeedsRecovery()
+            }
+        } catch {
+            do { try await detachTunnel() }
+            catch { handoffNeedsRecovery() }
+            throw error
+        }
+    }
+
+    func detachTunnel() async throws {
+        guard let lease else { throw VPNError.sessionUnavailable }
+        if let process = bridge {
+            let handler = process.onExit
+            process.onExit = nil
+            do {
+                try await lease.stopTunnel()
+            } catch {
+                process.onExit = handler
+                if process.finished { handoffNeedsRecovery() }
+                throw error
+            }
+            process.child.stop()
+            bridge = nil
+        }
+        // Keep egress pinned until the helper confirms that the virtual routes are gone.
+        do { _ = try await request("releaseTun", timeout: 8) }
+        catch {
+            handoffNeedsRecovery()
+            throw error
+        }
+    }
+
+    func handoffNeedsRecovery() {
+        invalidateLease()
+        if configuration != nil { onUnexpectedExit?() }
+    }
+
+    private func invalidateLease() {
+        leaseID = nil
+        bridge?.onExit = nil
+        bridge?.child.stop()
+        bridge = nil
+        lease?.invalidate()
+        lease = nil
         activeTransport = nil
-        if let connection = systemProxy {
-            systemProxy = nil
-            // Release the system settings even while the UI is hidden and traffic polling is paused.
-            exitCleanup = Task {
-                do {
-                    try await connection.setSystemProxy(false)
-                    rootRecoveryPending = false
-                } catch {
-                    rootRecoveryPending = true
+    }
+
+    private func observeNetwork() {
+        let monitor = NWPathMonitor()
+        pathMonitor = monitor
+        monitor.pathUpdateHandler = { [weak self, weak monitor] path in
+            Task { @MainActor in
+                guard let self, let monitor, self.pathMonitor === monitor else { return }
+                self.offline = path.status != .satisfied
+                self.pathRefresh?.cancel()
+                self.pathRefresh = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                    guard let self, self.isRunning else { return }
+                    _ = try? await self.request("networkChanged", timeout: 5)
                 }
-                connection.invalidate()
-                exitCleanup = nil
             }
         }
-        onUnexpectedExit?()
+        monitor.start(queue: DispatchQueue(label: "com.roylyl.tools.mac.uplink"))
     }
 
     func stop() async throws {
-        await exitCleanup?.value
-        if let systemProxy {
-            self.systemProxy = nil
-            do {
-                try await systemProxy.setSystemProxy(false)
-                rootRecoveryPending = false
-            } catch {
-                systemProxy.invalidate()
-                rootRecoveryPending = true
+        do {
+            if lease != nil {
+                if activeTransport == .system { try await setSystemProxy(false) }
+                if bridge != nil { try await detachTunnel() }
+            } else if hasRecovery {
                 try await restore()
             }
-            activeTransport = nil
-            systemProxy.invalidate()
-        } else if hasRecovery {
-            try await restore()
+        } catch {
+            // If the lease is still intact the user can retry the failed stop.
+            // Once it is gone a live child alone cannot forward system traffic.
+            if !isAttached {
+                try? await endSession()
+                await refreshRecoveryState()
+            }
+            throw error
         }
-        core?.onExit = { [weak self] _ in self?.activeTransport = nil }
+        try await endSession()
+    }
+
+    private func endSession() async throws {
+        configuration = nil
+        pathMonitor?.cancel()
+        pathMonitor = nil
+        pathRefresh?.cancel()
+        pathRefresh = nil
+        offline = false
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+        invalidateLease()
+        core?.onExit = nil
         core?.child.stop()
         let end = Date().addingTimeInterval(10)
         while let core, !core.finished, Date() < end {
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard core?.finished != false else {
-            throw VPNError.providerRejected("本机代理核心仍在退出，请稍后重试。")
-        }
+        guard !isRunning else { throw VPNError.providerRejected("本机代理核心仍在退出，请稍后重试。") }
         core = nil
-        activeTransport = nil
     }
 
     func refreshRecoveryState() async {
@@ -210,7 +325,9 @@ final class MacProxyService {
     }
 
     func reload(_ configuration: RoyToolsTunnelConfiguration) async throws -> RoyToolsTunnelReply {
-        try await request("reload", payload: JSONEncoder().encode(configuration), timeout: 90)
+        let reply = try await request("reload", payload: JSONEncoder().encode(configuration), timeout: 90)
+        self.configuration = configuration
+        return reply
     }
 
     func request(_ kind: String, payload: Data? = nil, timeout: TimeInterval) async throws -> RoyToolsTunnelReply {

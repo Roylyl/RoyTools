@@ -1,9 +1,9 @@
 import Foundation
 
 struct MusicSharePages: Sendable {
-    private static let root = "https://roylyl.github.io/music/"
+    private static let root = "https://roylyl.top/music/"
     private static let componentCharacters = CharacterSet(charactersIn:
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~"
     )
     static let indexURL = URL(string: root + "share-pages.js")!
     static let maximumIndexBytes = 1_000_000
@@ -12,7 +12,7 @@ struct MusicSharePages: Sendable {
 
     func url(for trackID: String) -> URL {
         let encodedID = trackID.addingPercentEncoding(withAllowedCharacters: Self.componentCharacters)!
-        let path = trackIDs.contains(trackID) ? "share/\(encodedID).html" : "?track=\(encodedID)&full=1"
+        let path = trackIDs.contains(trackID) ? "share/\(encodedID)" : "?track=\(encodedID)&full=1"
         return URL(string: Self.root + path)!
     }
 

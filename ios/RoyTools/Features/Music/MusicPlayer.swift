@@ -75,6 +75,7 @@ final class MusicPlayer {
     @ObservationIgnored private var itemObservers: [NSObjectProtocol] = []
     @ObservationIgnored private var progressObserver: Any?
     @ObservationIgnored private var preparation: Task<Void, Never>?
+    @ObservationIgnored private var pendingMusicRoute: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var preloading: Task<Void, Never>?
     @ObservationIgnored private var preloadSource: URL?
     @ObservationIgnored private var preloadIsFetching = false
@@ -373,13 +374,10 @@ final class MusicPlayer {
         let network = MusicNetwork.shared
         guard let track, let url = track.audioURL else { return }
         defer { systemPlayback?.update() }
-        if isPreparing, network.isProxyReady || !network.requiresProxy(for: url) {
-            playTrack(track, from: position)
-            return
+        // Wake a pending request without rebuilding the player or restarting a transfer.
+        if network.isProxyReady || !network.requiresProxy(for: url) {
+            pendingMusicRoute?.finish()
         }
-        guard network.isProxyReady, network.requiresProxy(for: url), let asset = player?.currentItem?.asset as? AVURLAsset,
-              !asset.url.isFileURL else { return }
-        playTrack(track, from: position, autoplay: isPlaying)
     }
 
     func previous() {
@@ -437,6 +435,7 @@ final class MusicPlayer {
         track = selection
         isPlaying = false
         isPreparing = false
+        pendingMusicRoute = nil
         isBuffering = false
         errorMessage = nil
         itemObservers.forEach(NotificationCenter.default.removeObserver)
@@ -484,6 +483,19 @@ final class MusicPlayer {
                     }
                 }
                 try Task.checkCancellation()
+                if network.requiresProxy(for: url), !network.isProxyReady {
+                    let (ready, signal) = AsyncStream<Void>.makeStream()
+                    self?.pendingMusicRoute = signal
+                    // Match the request timeout if the extension never returns credentials.
+                    let timeout = Task {
+                        try? await Task.sleep(for: .seconds(20))
+                        signal.finish()
+                    }
+                    _ = await ready.first(where: { _ in true })
+                    timeout.cancel()
+                    try Task.checkCancellation()
+                    self?.pendingMusicRoute = nil
+                }
                 let local = try await network.localAudioURL(for: url)
                 guard let self, !Task.isCancelled else {
                     network.releaseTemporaryAudio(local)

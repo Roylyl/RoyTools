@@ -112,55 +112,6 @@ def prepare_playback(app):
     file.write_text(text)
 
 
-def prepare_mac_music_navigation(app):
-    file = app / "Features/Music/MusicView.swift"
-    text = replace(file.read_text(), "struct MusicView: View {\n    let catalog: MusicCatalogStore\n    let player: MusicPlayer\n",
-                   "struct MusicView: View {\n    let catalog: MusicCatalogStore\n    let player: MusicPlayer\n"
-                   "    @Binding var macFavoritesRequest: Int\n    @State private var macShowsFavorites = false\n")
-    text = replace(text, '                .navigationTitle("音乐")\n', '''                .navigationTitle("音乐")
-                .onChange(of: macFavoritesRequest, initial: true) { _, request in
-                    guard request > 0 else { return }
-                    macShowsFavorites = true
-                    macFavoritesRequest = 0
-                }
-                .navigationDestination(isPresented: $macShowsFavorites) {
-                    if let current = catalog.catalog {
-                        PlaylistsView(catalog: current, player: player).macFavorites()
-                    } else {
-                        ProgressView("正在加载曲库")
-                    }
-                }
-''')
-    text = replace(text,
-                   "    private func playlist(title: String, icon: String, items: [String]) -> some View {\n",
-                   '''    func macFavorites() -> some View {
-        playlistScreen(title: "我喜欢", items: catalog.appleMusic.favorites).screen
-    }
-
-    private func playlistScreen(title: String, items: [String]) -> (screen: TrackList, count: Int) {
-''')
-    text = replace(text, r'''        return NavigationLink {
-            TrackList(title: title, tracks: tracks, player: player, catalog: catalog,
-                      playlist: MusicPlaylistDetail(unavailable: unavailable, updatedAt: updated))
-        } label: {
-            LabeledContent {
-                Text("\(tracks.count + unavailable.count)首")
-''', r'''        return (TrackList(title: title, tracks: tracks, player: player, catalog: catalog,
-                          playlist: MusicPlaylistDetail(unavailable: unavailable, updatedAt: updated)),
-                tracks.count + unavailable.count)
-    }
-
-    private func playlist(title: String, icon: String, items: [String]) -> some View {
-        let playlist = playlistScreen(title: title, items: items)
-        return NavigationLink {
-            playlist.screen
-        } label: {
-            LabeledContent {
-                Text("\(playlist.count)首")
-''')
-    file.write_text(text)
-
-
 def swift_method(text, name, implementation):
     return substitute(text, rf"(?m)^    (?:private )?func {name}\([^\n]*\n.*?^    }}\n", implementation)
 
@@ -171,6 +122,7 @@ def prepare_proxy(ios, app):
     text = replace(text, "    static let shared = VPNController()\n",
                    "    static let shared = VPNController()\n"
                    "    @ObservationIgnored private let macProxy = MacProxyService()\n"
+                   "    @ObservationIgnored private var recovery: Task<Void, Never>?\n"
                    "    private(set) var macProxyTransport = MacProxyTransport.saved\n"
                    "    var macProxyRecoveryPending: Bool { !isEnabled && macProxy.hasRecovery }\n\n"
                    "    var macProxyAwaitingApproval: Bool { macProxy.authorization.isWaiting }\n"
@@ -189,11 +141,6 @@ def prepare_proxy(ios, app):
                    "    }\n\n"
                    "    func dismissMacProxyPrompt() { macProxy.authorization.dismissPrompt() }\n"
                    "    func cancelMacProxyApproval() { macProxy.authorization.cancel() }\n\n"
-                   "    func selectMacProxyTransport(_ transport: MacProxyTransport) {\n"
-                   "        guard !isEnabled, !isTransitioning, !busy else { return }\n"
-                   "        macProxyTransport = transport\n"
-                   "        UserDefaults.standard.set(transport.rawValue, forKey: MacProxyTransport.preference)\n"
-                   "    }\n\n"
                    "    func restoreMacProxySettings() async {\n"
                    "        await perform(\"恢复系统代理\") { try await macProxy.restore() }\n"
                    "    }\n")
@@ -201,16 +148,9 @@ def prepare_proxy(ios, app):
     text = replace(text, "    @ObservationIgnored private var events: Task<Void, Never>?\n", "")
     text = substitute(text, r"(?<=snapshot = await rules.current\(\)\n)        do \{\n.*?        observeStatus\(\)\n",
                       """        status = .disconnected
+        refreshStatus()
         restored = true
-        macProxy.onUnexpectedExit = { [weak self] in
-            guard let self, self.status == .connected else { return }
-            self.proxyConfigurationRevision &+= 1
-            self.status = .disconnected
-            self.refreshStatus()
-            self.errorMessage = "本机代理核心已退出，代理已断开。"
-            RoyToolsDiagnosticLog.record(.proxy, "本机代理意外退出", level: .error, outcome: .failed)
-            self.publishWidgetState()
-        }
+        macProxy.onUnexpectedExit = { [weak self] in self?.scheduleRecovery() }
         await macProxy.refreshRecoveryState()
 """)
     text = swift_method(text, "enabledManager", "")
@@ -226,11 +166,47 @@ def prepare_proxy(ios, app):
         await perform("登录时启动代理") { try await setPower(true, mayRegisterVPN: false) }
     }
 
+    func selectMacProxyTransport(_ transport: MacProxyTransport) async {
+        guard transport != macProxyTransport, !isTransitioning, status != .reasserting else { return }
+        await perform("切换接管方式") {
+            if isRunning { try await macProxy.switchTransport(to: transport) }
+            macProxyTransport = transport
+            UserDefaults.standard.set(transport.rawValue, forKey: MacProxyTransport.preference)
+        }
+    }
+
+    private func scheduleRecovery() {
+        guard status == .connected, recovery == nil else { return }
+        proxyConfigurationRevision &+= 1
+        status = .reasserting
+        RoyToolsDiagnosticLog.record(.proxy, "等待恢复代理服务", level: .warning)
+        recovery = Task { @MainActor [weak self] in
+            var delay = 1
+            while let self, self.status == .reasserting {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard !Task.isCancelled, self.status == .reasserting else { return }
+                if self.busy { continue }
+                let restored = await self.perform("恢复代理服务") {
+                    let reply = try await self.macProxy.recover(transport: self.macProxyTransport)
+                    self.accept(reply, fallbackMode: self.mode)
+                    self.status = .connected
+                }
+                if restored {
+                    self.recovery = nil
+                    return
+                }
+                delay = min(30, delay * 2)
+            }
+        }
+    }
+
     private func setPower(_ on: Bool, mayRegisterVPN: Bool) async throws {
         guard on else { try await stopTunnel(); return }
+        guard !isEnabled else { return }
         guard let profile else { throw VPNError.missingProfile }
         let config = try configuration(profile: profile, mode: mode, group: selectedGroup, node: selectedNode)
         status = .connecting
+        defer { updateSampling() }
         do {
             try await macProxy.prepareForStart(allowUserInteraction: mayRegisterVPN)
             if mode == .music {
@@ -238,7 +214,10 @@ def prepare_proxy(ios, app):
                 MusicNetwork.shared.expectProxy(domains: config.musicDomains)
             }
             let reply = try await macProxy.start(config, transport: macProxyTransport)
-            guard macProxy.isRunning else { throw VPNError.sessionUnavailable }
+            guard macProxy.isAttached else {
+                try await macProxy.stop()
+                throw VPNError.sessionUnavailable
+            }
             try? RoyToolsTunnelStorage.saveApplied(config)
             status = .connected
             accept(reply, fallbackMode: config.mode)
@@ -250,28 +229,21 @@ def prepare_proxy(ios, app):
     }
 """)
     text = swift_method(text, "stopTunnel", """    private func stopTunnel() async throws {
+        recovery?.cancel()
+        recovery = nil
         status = .disconnecting
+        defer { updateSampling() }
         do {
             try await macProxy.stop()
             status = .disconnected
         } catch {
-            status = macProxy.isRunning ? .connected : .disconnected
+            status = macProxy.isAttached ? .connected : .disconnected
             refreshStatus()
             throw error
         }
         refreshStatus()
     }
 """)
-    text = replace(text, "        try RoyToolsTunnelStorage.saveRequested(config)\n"
-                         "        let reply = try await request(.reload, timeout: 90)\n",
-                   "        let reply = try await macProxy.reload(config)\n"
-                   "        try? RoyToolsTunnelStorage.saveApplied(config)\n")
-    text = replace(text, "    private func pollCounters() async {\n        guard isRunning else { return }\n",
-                   "    private func pollCounters() async {\n        guard isRunning, !busy else { return }\n"
-                   "        if !macProxy.isRunning {\n"
-                   "            await perform(\"本机代理退出\") { try await stopTunnel() }\n"
-                   "            return\n"
-                   "        }\n")
     text = swift_method(text, "providerReply", """    private func providerReply(_ message: Data, timeout: TimeInterval) async throws -> RoyToolsTunnelReply {
         if let command = try? JSONDecoder().decode(RoyToolsTunnelCommand.self, from: message) {
             return try await macProxy.request(command.rawValue, timeout: timeout)
@@ -327,13 +299,13 @@ def prepare_proxy(ios, app):
     text = replace(text, "                trafficRates\n", """
                 Picker("接管方式", selection: Binding(
                     get: { vpn.macProxyTransport },
-                    set: { vpn.selectMacProxyTransport($0) }
+                    set: { transport in Task { await vpn.selectMacProxyTransport(transport) } }
                 )) {
                     Text("系统代理").tag(MacProxyTransport.system)
                     Text("TUN模式").tag(MacProxyTransport.tun)
                 }
                 .pickerStyle(.segmented)
-                .disabled(vpn.isEnabled || vpn.isTransitioning || vpn.busy)
+                .disabled(vpn.status == .reasserting || vpn.isTransitioning || vpn.busy)
                 Button {
                     if vpn.macProxyServiceAuthorized || vpn.macProxyAwaitingApproval {
                         vpn.openMacProxyPermissions(alwaysOpen: true)
@@ -383,7 +355,6 @@ def main():
     prepare_updates(app)
     prepare_diagnostics(ios)
     prepare_playback(app)
-    prepare_mac_music_navigation(app)
     if proxy_enabled:
         prepare_proxy(ios, app)
     shutil.copyfile(sources / "RoyToolsApp.swift", app / "RoyToolsApp.swift")

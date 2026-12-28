@@ -2,6 +2,8 @@
 
 RoyTools iOS包含音乐、代理和设置。工程采用SwiftUI，iOS26由系统为导航、底部标签栏、开关和播放进度滑块提供Liquid Glass样式，iOS17起沿用对应系统的原生控件。
 
+启动时打开上次选中的标签。从「代理」或「设置」切回「音乐」时，会回到上次浏览的专辑、歌单或音乐设置。分享歌曲时只发送[网页版音乐](https://roylyl.top/music/)的曲目链接。
+
 ## 构建
 
 使用macOS、Xcode26或更新版本及Go1.26.10。从仓库根目录先构建Mihomo核心，生成`ios/Engine/RoyToolsCore.xcframework`，再准备GeoData：
@@ -26,13 +28,13 @@ xcodebuild -project ios/RoyTools.xcodeproj -scheme RoyTools \
 
 ## 连接代理
 
-在“代理→配置”导入HTTPS订阅或本地Clash/Mihomo YAML，打开“VPN开关”并接受系统的VPN授权提示。连接后可以选择代理组和节点。
+在“代理→配置”导入HTTPS订阅或本地Clash/Mihomo YAML，打开“VPN开关”并接受系统的VPN授权提示。连接后可以选择代理组和节点，也可以直接切换下列模式。切换时保留VPN隧道和已建立的连接，新连接按新规则分流。
 
 |模式|规则来源与作用范围|
 |---|---|
 |默认|使用当前订阅或配置自带的规则。|
 |规则|使用仓库规则包中的配置规则。|
-|音乐|根据仓库的音乐域名清单，仅将RoyTools的匹配音乐请求送入隧道扩展提供的本机代理。|
+|音乐|仅代理RoyTools内匹配音乐域名清单的请求，其他流量由隧道直连。|
 |AI|使用仓库规则包中的AI规则，未匹配流量直连。|
 |全局|通过所选代理线路转发流量。|
 |直连|流量直接连接。|

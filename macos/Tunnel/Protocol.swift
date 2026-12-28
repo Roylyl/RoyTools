@@ -28,7 +28,8 @@ enum MacTUNServiceInfo {
 
 @objc(RoyToolsTUNControl)
 protocol MacTUNControl {
-    func start(_ profile: Data, input: FileHandle, output: FileHandle, reply: @escaping (String?) -> Void)
+    func start(input: FileHandle, output: FileHandle, reply: @escaping (String?) -> Void)
+    func stopTunnel(reply: @escaping (String?) -> Void)
     func configureDNS(_ interfaceName: String, reply: @escaping (String?) -> Void)
     func setSystemProxy(_ enabled: Bool, reply: @escaping (String?) -> Void)
     func systemProxyNeedsRecovery(reply: @escaping (Bool) -> Void)

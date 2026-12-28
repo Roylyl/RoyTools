@@ -4,6 +4,7 @@ import SwiftUI
 struct MusicSettingsView: View {
     let catalog: MusicCatalogStore
     let player: MusicPlayer
+    let section: MusicPage.Settings
 
     @AppStorage(MusicCache.audioLimitKey) private var audioLimit = -1
     @AppStorage(MusicCache.preloadNextKey) private var preloadNext = true
@@ -71,6 +72,18 @@ struct MusicSettingsView: View {
     private var tracks: [MusicTrack] { catalog.catalog?.tracks ?? [] }
 
     var body: some View {
+        switch section {
+        case .home: settings
+        case .downloading: ActiveMusicDownloadsView(downloads: downloads)
+        case .downloaded: DownloadedMusicView(tracks: tracks, player: player)
+        case .cache:
+            cacheSettings
+                .task { updateSizes() }
+                .onChange(of: downloads.revision) { _, _ in updateSizes() }
+        }
+    }
+
+    private var settings: some View {
         Form {
             Section {
                 Toggle("全屏播放时保持亮屏", isOn: $keepScreenOn)
@@ -82,9 +95,7 @@ struct MusicSettingsView: View {
                 Text("边听边存会把已完整缓存的当前曲目移入「已下载曲目」。")
             }
             Section("下载与缓存") {
-                NavigationLink {
-                    ActiveMusicDownloadsView(downloads: downloads)
-                } label: {
+                NavigationLink(value: MusicPage.settings(.downloading)) {
                     let pending = downloads.transfers.count
                     if pending == 0 {
                         Text("正在下载")
@@ -92,12 +103,8 @@ struct MusicSettingsView: View {
                         LabeledContent("正在下载", value: downloads.isPaused ? "已暂停" : "\(pending)项")
                     }
                 }
-                NavigationLink("已下载曲目") {
-                    DownloadedMusicView(tracks: tracks, player: player)
-                }
-                NavigationLink {
-                    cacheSettings
-                } label: {
+                NavigationLink("已下载曲目", value: MusicPage.settings(.downloaded))
+                NavigationLink(value: MusicPage.settings(.cache)) {
                     LabeledContent("管理缓存", value: MusicCache.sizeLabel(audioBytes + lyricBytes + coverBytes))
                 }
             }

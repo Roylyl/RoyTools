@@ -56,6 +56,18 @@ final class MusicNetwork {
         let password: String
     }
 
+    // A transfer may still be creating its URLSessionTask off the main actor
+    // when the mode changes. Hold the old session until that request finishes.
+    private final class ProxySession {
+        let session: URLSession
+        var finishOnRelease = false
+
+        init(_ session: URLSession) { self.session = session }
+        deinit {
+            if finishOnRelease { session.finishTasksAndInvalidate() }
+        }
+    }
+
     private enum Route: Equatable {
         case system
         case waiting([String])
@@ -87,14 +99,14 @@ final class MusicNetwork {
         path: "RoyToolsLiveAudio", directoryHint: .isDirectory
     )
     @ObservationIgnored private var route = Route.system
-    @ObservationIgnored private var proxySession: URLSession?
+    @ObservationIgnored private var proxySession: ProxySession?
     private(set) var generation = 0
     private(set) var isProxyReady = false
 
     private init() {}
 
-    func reset() {
-        select(.system)
+    func reset(finishingTransfers: Bool = false) {
+        select(.system, finishingTransfers: finishingTransfers)
     }
 
     func expectProxy(domains: [String]) {
@@ -108,7 +120,8 @@ final class MusicNetwork {
             expectProxy(domains: domains)
             return
         }
-        select(.proxy(Proxy(domains: domains, port: port, username: username, password: password)))
+        select(.proxy(Proxy(domains: domains, port: port, username: username, password: password)),
+               finishingTransfers: true)
     }
 
     func requiresProxy(for url: URL) -> Bool {
@@ -118,7 +131,9 @@ final class MusicNetwork {
     func data(for request: URLRequest, limit: Int, control: TransferControl? = nil,
               progress: (@Sendable (TransferProgress) -> Void)? = nil) async throws -> Data {
         guard let url = request.url else { throw RequestError.invalidResponse }
-        guard let data = try await Self.read(request, using: session(for: url), limit: limit,
+        let proxy = try proxySession(for: url)
+        defer { withExtendedLifetime(proxy) {} }
+        guard let data = try await Self.read(request, using: proxy?.session ?? .shared, limit: limit,
                                              control: control, progress: progress) else {
             throw RequestError.invalidResponse
         }
@@ -129,7 +144,9 @@ final class MusicNetwork {
                 progress: (@Sendable (TransferProgress) -> Void)? = nil) async throws -> Data? {
         if let saved = MusicCache.cachedData(for: url, kind: .lyrics) { return saved }
         let request = URLRequest(url: url, timeoutInterval: 15)
-        guard let data = try await Self.read(request, using: session(for: url), limit: 512_000,
+        let proxy = try proxySession(for: url)
+        defer { withExtendedLifetime(proxy) {} }
+        guard let data = try await Self.read(request, using: proxy?.session ?? .shared, limit: 512_000,
                                              allowsMissing: true, control: control, progress: progress) else {
             return nil
         }
@@ -164,7 +181,9 @@ final class MusicNetwork {
 
     func downloadAudio(for url: URL, control: TransferControl? = nil,
                        progress: (@Sendable (TransferProgress) -> Void)? = nil) async throws -> URL {
-        let session = try session(for: url)
+        let proxy = try proxySession(for: url)
+        defer { withExtendedLifetime(proxy) {} }
+        let session = proxy?.session ?? .shared
         let request = URLRequest(url: url)
         if control != nil || progress != nil {
             let payload = try await Self.transfer(.audio, request: request, session: session,
@@ -220,9 +239,10 @@ final class MusicNetwork {
         return destination
     }
 
-    private func select(_ next: Route) {
+    private func select(_ next: Route, finishingTransfers: Bool = false) {
         guard next != route else { return }
-        proxySession?.invalidateAndCancel()
+        if finishingTransfers { proxySession?.finishOnRelease = true }
+        else { proxySession?.session.invalidateAndCancel() }
         proxySession = nil
         route = next
         switch next {
@@ -242,18 +262,18 @@ final class MusicNetwork {
             configuration.proxyConfigurations = [endpointConfiguration]
             configuration.timeoutIntervalForRequest = 20
             configuration.timeoutIntervalForResource = 180
-            proxySession = URLSession(
+            proxySession = ProxySession(URLSession(
                 configuration: configuration,
                 delegate: RedirectGuard(domains: proxy.domains),
                 delegateQueue: nil
-            )
+            ))
             isProxyReady = true
         }
         generation += 1
     }
 
-    private func session(for url: URL) throws -> URLSession {
-        guard requiresProxy(for: url) else { return .shared }
+    private func proxySession(for url: URL) throws -> ProxySession? {
+        guard requiresProxy(for: url) else { return nil }
         guard let proxySession else { throw RequestError.proxyUnavailable }
         return proxySession
     }

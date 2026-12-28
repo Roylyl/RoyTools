@@ -2,36 +2,57 @@ import ImageIO
 import SwiftUI
 import UIKit
 
+// Restore the mini player even when the last selected tab wasn't Music.
+struct MusicSessionLifecycle: ViewModifier {
+    let catalog: MusicCatalogStore
+    let player: MusicPlayer
+
+    func body(content: Content) -> some View {
+        content
+            .task { await catalog.loadLocalCatalog() }
+            .onChange(of: catalog.catalog?.version, initial: true) { _, _ in
+                if let current = catalog.catalog { player.restoreSession(from: current.tracks) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                player.saveSession()
+            }
+    }
+}
+
 struct MusicView: View {
     let catalog: MusicCatalogStore
     let player: MusicPlayer
+    let navigation: MusicNavigation
+    let isSelected: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: Binding(
+            get: { navigation.path },
+            set: { if isSelected { navigation.path = $0 } }
+        )) {
             home
                 .navigationTitle("音乐")
-                .task { await catalog.loadLocalCatalog() }
-                .onChange(of: catalog.catalog?.version, initial: true) { _, _ in
-                    if let current = catalog.catalog { player.restoreSession(from: current.tracks) }
+                .navigationDestination(for: MusicPage.self) { page in
+                    MusicPageView(page: page, catalog: catalog, player: player, navigation: navigation)
                 }
-                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-                    player.saveSession()
-                }
+        }
+        .onChange(of: catalog.catalog?.version, initial: true) { _, _ in
+            if let current = catalog.catalog { navigation.validate(in: current) }
         }
     }
 
     @ViewBuilder
     private var home: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad, let current = catalog.catalog {
+        if UIDevice.current.userInterfaceIdiom == .pad, catalog.catalog != nil {
             GeometryReader { geometry in
                 let columns = geometry.size.width >= 620 && !dynamicTypeSize.isAccessibilitySize ? 2 : 1
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns),
                               spacing: 16) {
-                        songsEntry(current, tile: true)
-                        albumsEntry(current, tile: true)
-                        playlistsEntry(current, tile: true)
+                        songsEntry(tile: true)
+                        albumsEntry(tile: true)
+                        playlistsEntry(tile: true)
                         settingsEntry(tile: true)
                     }
                     .padding(.horizontal, 24)
@@ -43,10 +64,10 @@ struct MusicView: View {
             .background(Color(uiColor: .systemGroupedBackground))
         } else {
             List {
-                if let current = catalog.catalog {
-                    Section { songsEntry(current) }
-                    Section { albumsEntry(current) }
-                    Section { playlistsEntry(current) }
+                if catalog.catalog != nil {
+                    Section { songsEntry() }
+                    Section { albumsEntry() }
+                    Section { playlistsEntry() }
                 } else {
                     Section {
                         if catalog.isLoading {
@@ -68,38 +89,27 @@ struct MusicView: View {
         }
     }
 
-    private func songsEntry(_ catalog: MusicCatalog, tile: Bool = false) -> some View {
-        homeEntry("全部歌曲", icon: "music.note.list", detail: "搜索歌曲、歌手和专辑", tile: tile) {
-            TrackList(title: "全部歌曲", tracks: catalog.tracks, player: player, catalog: catalog)
-        }
+    private func songsEntry(tile: Bool = false) -> some View {
+        homeEntry("全部歌曲", icon: "music.note.list", detail: "搜索歌曲、歌手和专辑", tile: tile, page: .songs)
     }
 
-    private func albumsEntry(_ catalog: MusicCatalog, tile: Bool = false) -> some View {
-        homeEntry("专辑", icon: "opticaldisc", detail: "按专辑浏览私人乐库", tile: tile) {
-            AlbumsView(catalog: catalog, player: player)
-        }
+    private func albumsEntry(tile: Bool = false) -> some View {
+        homeEntry("专辑", icon: "opticaldisc", detail: "按专辑浏览私人乐库", tile: tile, page: .albums)
     }
 
-    private func playlistsEntry(_ catalog: MusicCatalog, tile: Bool = false) -> some View {
-        homeEntry("歌单", icon: "list.bullet", detail: "收藏与云端歌单", tile: tile) {
-            PlaylistsView(catalog: catalog, player: player)
-        }
+    private func playlistsEntry(tile: Bool = false) -> some View {
+        homeEntry("歌单", icon: "list.bullet", detail: "收藏与云端歌单", tile: tile, page: .playlists)
     }
 
     private func settingsEntry(tile: Bool = false) -> some View {
-        homeEntry("设置", icon: "slider.horizontal.3", detail: "缓存与预加载", tile: tile) {
-            MusicSettingsView(catalog: catalog, player: player)
-        }
+        homeEntry("设置", icon: "slider.horizontal.3", detail: "缓存与预加载", tile: tile, page: .settings(.home))
     }
 
     @ViewBuilder
-    private func homeEntry<Destination: View>(
-        _ title: String, icon: String, detail: String, tile: Bool,
-        @ViewBuilder destination: () -> Destination
+    private func homeEntry(
+        _ title: String, icon: String, detail: String, tile: Bool, page: MusicPage
     ) -> some View {
-        let link = NavigationLink {
-            destination()
-        } label: {
+        let link = NavigationLink(value: page) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.title2)
@@ -135,18 +145,33 @@ struct MusicView: View {
     }
 }
 
-enum MusicLibraryDestination: Hashable {
-    case album(String)
-    case artist(String)
-}
-
-struct MusicLibraryDestinationView: View {
-    let destination: MusicLibraryDestination
-    let catalog: MusicCatalog
+struct MusicPageView: View {
+    let page: MusicPage
+    let catalog: MusicCatalogStore
     let player: MusicPlayer
+    let navigation: MusicNavigation
 
     var body: some View {
-        switch destination {
+        if case .settings(let section) = page {
+            MusicSettingsView(catalog: catalog, player: player, section: section)
+        } else if let current = catalog.catalog {
+            library(current)
+                .environment(navigation)
+                .environment(navigation.browser(for: page))
+        } else if catalog.isLoading {
+            ProgressView("正在加载曲库")
+        } else {
+            ContentUnavailableView("暂无曲库", systemImage: "music.note")
+        }
+    }
+
+    @ViewBuilder
+    private func library(_ catalog: MusicCatalog) -> some View {
+        switch page {
+        case .songs:
+            TrackList(title: "全部歌曲", tracks: catalog.tracks, player: player, catalog: catalog)
+        case .albums:
+            AlbumsView(catalog: catalog, player: player)
         case .album(let id):
             if let album = MusicAlbum.collection(catalog.tracks).first(where: { $0.id == id }) {
                 TrackList(title: album.title, tracks: album.tracks, player: player, catalog: catalog, album: album)
@@ -155,6 +180,17 @@ struct MusicLibraryDestinationView: View {
             }
         case .artist(let artist):
             AlbumsView(catalog: catalog, player: player, artist: artist)
+        case .playlists:
+            PlaylistsView(catalog: catalog, player: player)
+        case .favorites:
+            PlaylistsView(catalog: catalog, player: player).detail(title: "我喜欢", items: catalog.appleMusic.favorites)
+        case .playlist(let id):
+            if let list = catalog.appleMusic.playlists.first(where: { $0.id == id }) {
+                PlaylistsView(catalog: catalog, player: player).detail(title: list.name, items: list.entries)
+            } else {
+                ContentUnavailableView("暂无歌单", systemImage: "list.bullet")
+            }
+        case .settings: EmptyView()
         }
     }
 }
@@ -166,9 +202,9 @@ struct TrackList: View {
     let catalog: MusicCatalog
     var album: MusicAlbum?
     var playlist: MusicPlaylistDetail?
-    @State private var search = ""
-    @State private var filters: CollectionFilters
-    @State private var destination: MusicLibraryDestination?
+    @Environment(MusicNavigation.self) private var navigation
+    @Environment(MusicBrowser.self) private var browser
+    @State private var position = MusicListPosition()
     @State private var showsDownload = false
     @State private var trackDownload: MusicTrack?
     @State private var showsCollectionDownload = false
@@ -177,20 +213,12 @@ struct TrackList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(title: String, tracks: [MusicTrack], player: MusicPlayer, catalog: MusicCatalog,
-         album: MusicAlbum? = nil, playlist: MusicPlaylistDetail? = nil) {
-        self.title = title
-        self.tracks = tracks
-        self.player = player
-        self.catalog = catalog
-        self.album = album
-        self.playlist = playlist
-        _filters = State(initialValue: CollectionFilters(sort: album == nil && playlist == nil ? .release : .original))
-    }
-
     private var artists: [String] { CollectionFilters.artists(in: tracks) }
 
     var body: some View {
+        @Bindable var browser = browser
+        let search = browser.search
+        let filters = browser.filters
         let current = filters.visibleTracks(tracks, search: search)
         let favorites = catalog.favoriteTrackIDs
         let unavailable = playlist?.unavailable.filter { item in
@@ -212,7 +240,7 @@ struct TrackList: View {
                 }
 
                 Section {
-                    CollectionFilterHeader(search: $search, filters: $filters, artists: album == nil ? artists : [],
+                    CollectionFilterHeader(search: $browser.search, filters: $browser.filters, artists: album == nil ? artists : [],
                                            showsSelectors: album == nil, allowsOriginal: playlist != nil,
                                            count: album == nil ? "\(current.count + unavailable.count)首歌曲" : nil)
                         .id("top")
@@ -233,6 +261,8 @@ struct TrackList: View {
                             player.play(index, in: current)
                         }
                         .id(index)
+                        .onAppear { position.record(track.id, at: index, in: browser) }
+                        .onDisappear { position.record(nil, at: index, in: browser) }
                     }
                     ForEach(unavailable) { item in
                         unavailableRow(item.entry)
@@ -253,15 +283,18 @@ struct TrackList: View {
                     }
                 }
             }
+            .onAppear {
+                if let index = position.restore(browser, tracks: current) {
+                    scroll.scrollTo(index, anchor: .top)
+                }
+            }
             .onChange(of: current.map(\.id)) { _, ids in
+                browser.trackAnchor = nil
                 if locateCurrent, let index = ids.firstIndex(where: { $0 == player.track?.id }) {
                     jump(to: index, in: scroll)
                     locateCurrent = false
                 }
             }
-        }
-        .navigationDestination(item: $destination) {
-            MusicLibraryDestinationView(destination: $0, catalog: catalog, player: player)
         }
         .alert("下载歌曲？", isPresented: $showsDownload, presenting: trackDownload) { track in
             Button("取消", role: .cancel) {}
@@ -332,7 +365,7 @@ struct TrackList: View {
                     showsDownload = true
                 } label: { Label("下载", systemImage: "arrow.down.circle") }
                 Button {
-                    destination = .album(track.albumID)
+                    navigation.path.append(.album(track.albumID))
                 } label: { Label("查看专辑", systemImage: "rectangle.stack") }
                 artistMenu(track)
             } label: {
@@ -347,11 +380,11 @@ struct TrackList: View {
     @ViewBuilder
     private func artistMenu(_ track: MusicTrack) -> some View {
         if track.artists.count == 1, let artist = track.artists.first {
-            Button { destination = .artist(artist) } label: { Label("查看歌手", systemImage: "person") }
+            Button { navigation.path.append(.artist(artist)) } label: { Label("查看歌手", systemImage: "person") }
         } else if !track.artists.isEmpty {
             Menu("查看歌手", systemImage: "person") {
                 ForEach(track.artists, id: \.self) { artist in
-                    Button(artist) { destination = .artist(artist) }
+                    Button(artist) { navigation.path.append(.artist(artist)) }
                 }
             }
         }
@@ -368,7 +401,7 @@ struct TrackList: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(album.title).font(.title3.bold())
                     .fixedSize(horizontal: false, vertical: true)
-                Button(album.artist) { destination = .artist(album.artist) }
+                Button(album.artist) { navigation.path.append(.artist(album.artist)) }
                     .buttonStyle(.plain).foregroundStyle(Color.accentColor).font(.subheadline)
                 let year = album.year.flatMap { $0 > 0 ? String($0) : nil }
                 Text([year, "\(album.tracks.count)首"].compactMap { $0 }.joined(separator: " · "))
@@ -464,8 +497,8 @@ struct TrackList: View {
                         jump(to: index, in: scroll)
                     } else {
                         locateCurrent = true
-                        search = ""
-                        filters.artist = ""
+                        browser.search = ""
+                        browser.filters.artist = ""
                     }
                 }
             }
@@ -515,20 +548,15 @@ struct MusicAlbum: Identifiable {
 private struct AlbumsView: View {
     let catalog: MusicCatalog
     let player: MusicPlayer
-    let artist: String?
-    @State private var search = ""
-    @State private var filters: CollectionFilters
+    var artist: String?
+    @Environment(MusicBrowser.self) private var browser
     @State private var albumDownload: MusicAlbum?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(catalog: MusicCatalog, player: MusicPlayer, artist: String? = nil) {
-        self.catalog = catalog
-        self.player = player
-        self.artist = artist
-        _filters = State(initialValue: CollectionFilters(artist: artist ?? "", sort: .release))
-    }
-
     var body: some View {
+        @Bindable var browser = browser
+        let search = browser.search
+        let filters = browser.filters
         let albums = MusicAlbum.collection(catalog.tracks)
         let visible = filters.visibleAlbums(albums, search: search)
         let minimumTile: CGFloat = UIDevice.current.userInterfaceIdiom == .pad
@@ -536,7 +564,7 @@ private struct AlbumsView: View {
             : 142
         ScrollView {
             VStack(spacing: 12) {
-                CollectionFilterHeader(search: $search, filters: $filters, artists: CollectionFilters.artists(in: catalog.tracks),
+                CollectionFilterHeader(search: $browser.search, filters: $browser.filters, artists: CollectionFilters.artists(in: catalog.tracks),
                                        defaultArtist: artist ?? "", count: "\(visible.count)张专辑")
                 if visible.isEmpty {
                     ContentUnavailableView.search(text: search)
@@ -544,10 +572,12 @@ private struct AlbumsView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumTile), spacing: 16)], spacing: 20) {
                     ForEach(visible) { album in albumTile(album) }
                 }
+                .scrollTargetLayout()
             }
             .padding(.horizontal)
             .padding(.vertical, 12)
         }
+        .scrollPosition(id: $browser.albumAnchor, anchor: .top)
         .iPadContentWidth(1080)
         .navigationTitle(artist ?? "专辑")
         .navigationBarTitleDisplayMode(.inline)
@@ -590,9 +620,7 @@ private struct AlbumsView: View {
     }
 
     private func albumLink<Label: View>(_ album: MusicAlbum, @ViewBuilder label: () -> Label) -> some View {
-        NavigationLink {
-            TrackList(title: album.title, tracks: album.tracks, player: player, catalog: catalog, album: album)
-        } label: {
+        NavigationLink(value: MusicPage.album(album.id)) {
             label()
         }
         .buttonStyle(.plain)
@@ -620,9 +648,9 @@ private struct PlaylistsView: View {
 
     var body: some View {
         List {
-            playlist(title: "我喜欢", icon: "heart", items: catalog.appleMusic.favorites)
+            playlist(title: "我喜欢", icon: "heart", items: catalog.appleMusic.favorites, page: .favorites)
             ForEach(catalog.appleMusic.playlists) { entry in
-                playlist(title: entry.name, icon: "music.note.list", items: entry.entries)
+                playlist(title: entry.name, icon: "music.note.list", items: entry.entries, page: .playlist(entry.id))
             }
         }
         .listStyle(.insetGrouped)
@@ -631,7 +659,7 @@ private struct PlaylistsView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func playlist(title: String, icon: String, items: [String]) -> some View {
+    func detail(title: String, items: [String]) -> TrackList {
         let tracks = catalog.playlistTracks(items)
         let knownIDs = Set(catalog.tracks.map(\.id))
         let unavailable = items.enumerated().compactMap { index, id -> MusicPlaylistDetail.Unavailable? in
@@ -640,12 +668,15 @@ private struct PlaylistsView: View {
             return .init(id: index, entry: entry)
         }
         let updated = catalog.appleMusic.updatedAt.flatMap(Self.appleDate)
-        return NavigationLink {
-            TrackList(title: title, tracks: tracks, player: player, catalog: catalog,
-                      playlist: MusicPlaylistDetail(unavailable: unavailable, updatedAt: updated))
-        } label: {
+        return TrackList(title: title, tracks: tracks, player: player, catalog: catalog,
+                         playlist: MusicPlaylistDetail(unavailable: unavailable, updatedAt: updated))
+    }
+
+    private func playlist(title: String, icon: String, items: [String], page: MusicPage) -> some View {
+        let count = items.filter { catalog.appleMusic.entries[$0] != nil }.count
+        return NavigationLink(value: page) {
             LabeledContent {
-                Text("\(tracks.count + unavailable.count)首")
+                Text("\(count)首")
             } label: {
                 Label(title, systemImage: icon)
             }
@@ -662,7 +693,7 @@ private struct PlaylistsView: View {
     }
 }
 
-private struct CollectionFilters {
+struct CollectionFilters {
     enum Sort: String, CaseIterable {
         case original = "默认排序"
         case release = "发行时间"

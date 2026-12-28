@@ -4,7 +4,7 @@ import UIKit
 @main
 @MainActor
 struct RoyToolsApp: App {
-    private enum Destination: CaseIterable, Identifiable {
+    private enum Destination: String, CaseIterable, Identifiable {
         #if ROYTOOLS_MAC_PROXY
         case proxy
         #endif
@@ -32,10 +32,10 @@ struct RoyToolsApp: App {
     #if ROYTOOLS_MAC_PROXY
     @State private var proxy = VPNController.shared
     #endif
-    @State private var destination: Destination = .music
+    @AppStorage("lastDestination") private var destination: Destination = .music
+    @State private var musicNavigation = MusicNavigation(defaults: .standard)
     @State private var showsPlayer = false
     @State private var showsLaunchTransition = true
-    @State private var favoritesRequest = 0
     @State private var quitting = false
     @State private var notchPreferences: RoyToolsNotchPreferences
     @State private var notchArtwork: Data?
@@ -55,6 +55,7 @@ struct RoyToolsApp: App {
     var body: some Scene {
         WindowGroup {
             LaunchTransition(isPresented: $showsLaunchTransition) { content }
+                .modifier(MusicSessionLifecycle(catalog: catalog, player: player))
                 .preferredColorScheme(appearance.colorScheme)
                 .fullScreenCover(isPresented: $showsPlayer) {
                     NowPlayingView(player: player, catalog: catalog)
@@ -185,7 +186,7 @@ struct RoyToolsApp: App {
         case "favorites":
             showsPlayer = false
             destination = .music
-            favoritesRequest += 1
+            musicNavigation.path = [.favorites]
         case "quit":
             guard !quitting else { return }
             quitting = true
@@ -281,7 +282,8 @@ struct RoyToolsApp: App {
     private func screen(for tab: Destination) -> some View {
         switch tab {
         case .music:
-            MusicView(catalog: catalog, player: player, macFavoritesRequest: $favoritesRequest)
+            MusicView(catalog: catalog, player: player, navigation: musicNavigation,
+                      isSelected: destination == .music)
         #if ROYTOOLS_MAC_PROXY
         case .proxy:
             NavigationStack { ProxyView(vpn: proxy) }

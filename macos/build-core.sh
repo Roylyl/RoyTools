@@ -30,7 +30,8 @@ def replace(text, old, new):
 
 engine = workspace / "engine.go"
 text = replace(engine.read_text(), "\nfunc main() {}\n", "\n")
-text = replace(text, "\tcfg, err := coreconfig.ParseRawConfig(raw)", "\tif err := restrictMacProfile(raw); err != nil {\n\t\treturn err\n\t}\n\tcfg, err := coreconfig.ParseRawConfig(raw)")
+parse = "\t\tcfg, err := coreconfig.ParseRawConfig(raw)"
+text = replace(text, parse, "\t\tif err := restrictMacProfile(raw); err != nil {\n\t\t\treturn err\n\t\t}\n" + parse)
 engine.write_text(text)
 
 latency = workspace / "proxy_latency.go"

@@ -115,7 +115,7 @@ if xcrun otool -L "$menu_binary" | awk '/SwiftUI(Core)?\.framework/ { ui = 1 } E
 fi
 if [[ -n "$helper" ]]; then
     bridge_symbols="$(xcrun nm -gU "$menu_binary" | awk '{print $NF}')"
-    for symbol in roytools_tun_open roytools_tun_start roytools_tun_dns roytools_tun_invalidate \
+    for symbol in roytools_tun_open roytools_tun_start roytools_tun_stop roytools_tun_dns roytools_tun_invalidate \
         roytools_system_proxy_set roytools_system_proxy_state; do
         if ! awk -v name="_$symbol" '$0 == name { found = 1 } END { exit !found }' <<< "$bridge_symbols"; then
             printf 'RoyToolsMenuBar is missing exported symbol %s.\n' "$symbol" >&2

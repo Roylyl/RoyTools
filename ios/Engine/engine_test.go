@@ -611,6 +611,101 @@ func localTestAddress(t *testing.T) net.IP {
 	return nil
 }
 
+// Keep one accepted CONNECT stream alive while its music listener retires
+// and every routing mode is applied. All traffic stays on the loopback device.
+func TestLiveRoutingPreservesStreamAndSubscription(t *testing.T) {
+	server, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	go func() {
+		if peer, err := server.Accept(); err == nil {
+			defer peer.Close()
+			_, _ = io.Copy(peer, peer)
+		}
+	}()
+	req := profileRequest{
+		ProfileID: "live", Mode: "music", MusicDomains: []string{"music.example.test"},
+		GroupSelections: map[string]string{"My Group": "Node B"},
+		SubscriptionYAML: testProfile + `
+rule-providers:
+  vendor:
+    type: inline
+    behavior: domain
+    payload: [example.test]
+`,
+	}
+	encode := func() []byte {
+		t.Helper()
+		data, err := json.Marshal(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if err := startEngine(runtimeHome, encode(), 1500); err != nil {
+		t.Fatal(err)
+	}
+	defer stopEngine()
+	stream, err := musicCONNECT(&machine.music.endpoint, true, server.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	device, group, vendor := machine.device.Load(), proxyGroup("My Group"), tunnel.RuleProviders()["vendor"]
+	var sequence byte
+	check := func(expected tunnel.TunnelMode) {
+		t.Helper()
+		if tunnel.Status() != tunnel.Running || tunnel.Mode() != expected || machine.device.Load() != device ||
+			proxyGroup("My Group") != group || group.Now() != "Node B" || vendor == nil || tunnel.RuleProviders()["vendor"] != vendor {
+			t.Fatalf("%s replaced the live subscription, selected node or device", req.Mode)
+		}
+		sequence++
+		stream.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err := stream.Write([]byte{sequence}); err != nil {
+			t.Fatal(err)
+		}
+		var b [1]byte
+		if _, err := io.ReadFull(stream, b[:]); err != nil || b[0] != sequence {
+			t.Fatalf("existing stream interrupted in %s: %v", req.Mode, err)
+		}
+	}
+	change := func(mode string, expected tunnel.TunnelMode) {
+		t.Helper()
+		req.Mode = mode
+		if err := reloadEngine(encode()); err != nil {
+			t.Fatal(err)
+		}
+		check(expected)
+		if (machine.music != nil) != (mode == "music") {
+			t.Fatal("music listener does not match current mode")
+		}
+	}
+	check(tunnel.Rule)
+	req.RulesVersion = "1.2.3"
+	req.Providers = map[string]string{"direct-01.txt": "local.example.test\n"}
+	req.Rules = []string{"RULE-SET,roytools-rule-direct-01,DIRECT", "MATCH,DIRECT"}
+	change("rule", tunnel.Rule)
+	key := "roytools-rule-direct-01-v1-2-3"
+	local := tunnel.RuleProviders()[key]
+	req.Mode = "ai"
+	req.Rules = []string{"IP-CIDR,bad,DIRECT", "MATCH,DIRECT"}
+	if err := reloadEngine(encode()); err == nil || local == nil || tunnel.RuleProviders()[key] != local {
+		t.Fatal("rejected rules disturbed the active provider")
+	}
+	check(tunnel.Rule)
+	req.Rules = []string{"DOMAIN,ai.example.test,PROXY", "MATCH,DIRECT"}
+	change("ai", tunnel.Rule)
+	if tunnel.RuleProviders()[key] != nil {
+		t.Fatal("old preset still active")
+	}
+	change("direct", tunnel.Direct)
+	change("global", tunnel.Global)
+	change("default", tunnel.Rule)
+	change("music", tunnel.Rule)
+}
+
 func TestAuthenticatedMusicCONNECTReachesSelectedProxy(t *testing.T) {
 	port, relayResult := startTestSOCKSRelay(t, "roytools-music-test", "music.example.test:80")
 	profile := fmt.Sprintf(`
@@ -637,13 +732,13 @@ proxy-groups:
 		t.Fatalf("no music listener: %v", err)
 	}
 	ingress := status.MusicProxy
-	unauthenticated, err := musicCONNECT(ingress, false)
+	unauthenticated, err := musicCONNECT(ingress, false, "music.example.test:80")
 	if err != nil {
 		t.Fatal(err)
 	}
 	unauthenticated.Close()
 	up, down := statistic.ProxyPayloadTotal()
-	connection, err := musicCONNECT(ingress, true)
+	connection, err := musicCONNECT(ingress, true, "music.example.test:80")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,14 +764,13 @@ proxy-groups:
 	}
 }
 
-func musicCONNECT(ingress *musicEndpoint, authenticated bool) (net.Conn, error) {
+func musicCONNECT(ingress *musicEndpoint, authenticated bool, host string) (net.Conn, error) {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(ingress.Host, fmt.Sprint(ingress.Port)), 2*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(4 * time.Second)
 	_ = conn.SetDeadline(deadline)
-	host := "music.example.test:80"
 	request := &http.Request{
 		Method: http.MethodConnect,
 		URL:    &url.URL{Host: host},

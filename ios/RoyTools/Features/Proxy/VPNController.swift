@@ -101,7 +101,10 @@ final class VPNController {
     }
 
     var statusText: String {
-        switch status {
+        #if ROYTOOLS_MAC_PROXY
+        if isRunning && macProxy.offline { return "等待网络恢复" }
+        #endif
+        return switch status {
         case .connected: "已连接"
         case .connecting: "正在连接"
         case .reasserting: "正在恢复连接"
@@ -200,7 +203,12 @@ final class VPNController {
     }
 
     private func updateSampling() {
-        guard foreground || backgroundPlaybackActive else {
+        #if ROYTOOLS_MAC_PROXY
+        let shouldSample = isRunning
+        #else
+        let shouldSample = foreground || backgroundPlaybackActive
+        #endif
+        guard shouldSample else {
             sampling?.cancel()
             sampling = nil
             clearTraffic()
@@ -428,11 +436,15 @@ final class VPNController {
     }
 
     private func setMode(_ next: RoyToolsTunnelMode) async throws {
+        guard !isTransitioning else { throw VPNError.transition }
+        if isRunning && profile == nil { throw VPNError.missingProfile }
         if let profile {
             try await applyIfRunning(configuration(profile: profile, mode: next, group: selectedGroup, node: selectedNode))
         }
-        mode = next
-        saveSelection()
+        if !isRunning {
+            mode = next
+            saveSelection()
+        }
         RoyToolsDiagnosticLog.record(.proxy, "保存代理模式", mode: next)
     }
 
@@ -702,8 +714,27 @@ final class VPNController {
         if isTransitioning { throw VPNError.transition }
         guard isRunning else { return }
         proxyConfigurationRevision &+= 1
-        try RoyToolsTunnelStorage.saveRequested(config)
-        let reply = try await request(.reload, timeout: 90)
+        let revision = proxyConfigurationRevision
+        let reply: RoyToolsTunnelReply
+        do {
+            #if ROYTOOLS_MAC_PROXY
+            reply = try await macProxy.reload(config)
+            try? RoyToolsTunnelStorage.saveApplied(config)
+            #else
+            try RoyToolsTunnelStorage.saveRequested(config)
+            reply = try await request(.reload, timeout: 90)
+            #endif
+        } catch {
+            // A lost reply or a rollback can leave a different music listener active.
+            // Read the live session instead of stopping it or guessing its current mode.
+            didSynchronizeSession = false
+            if isRunning, let live = try? await request(.status, timeout: 5),
+               revision == proxyConfigurationRevision, isRunning {
+                accept(live, fallbackMode: mode)
+            }
+            throw error
+        }
+        guard isRunning, revision == proxyConfigurationRevision else { throw VPNError.sessionUnavailable }
         accept(reply, fallbackMode: config.mode)
     }
 
@@ -782,14 +813,16 @@ final class VPNController {
         if let lastTrafficSample, ProcessInfo.processInfo.systemUptime - lastTrafficSample >= 5 {
             clearTraffic()
         }
+        #if !ROYTOOLS_MAC_PROXY
         guard !busy else { return }
+        #endif
         let revision = proxyConfigurationRevision
         if let reply = try? await request(.counters, timeout: 3), revision == proxyConfigurationRevision,
-           isRunning, !busy, !Task.isCancelled,
+           isRunning, !Task.isCancelled,
            let uploaded = reply.uploaded, let downloaded = reply.downloaded {
             updateTraffic(uploaded: uploaded, downloaded: downloaded)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !busy else { return }
         if !didSynchronizeSession || (mode == .music && !MusicNetwork.shared.isProxyReady) {
             await synchronizeTunnel()
         }
@@ -838,7 +871,7 @@ final class VPNController {
                 port: reply.musicProxyPort, username: reply.musicProxyUsername, password: reply.musicProxyPassword
             )
         } else {
-            MusicNetwork.shared.reset()
+            MusicNetwork.shared.reset(finishingTransfers: true)
         }
     }
 

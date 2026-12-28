@@ -9,6 +9,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private static let packetCapacity = 65536
     private static let geoDataFiles = ["geoip.metadb", "geoip.dat", "geosite.dat", "ASN.mmdb"]
     private let control = DispatchQueue(label: "com.roylyl.tools.vpn.control")
+    private let input = DispatchQueue(label: "com.roylyl.tools.vpn.input", qos: .userInitiated)
     private let output = DispatchQueue(label: "com.roylyl.tools.vpn.output", qos: .userInitiated)
     private let latencyTests = DispatchQueue(label: "com.roylyl.tools.vpn.latency", qos: .userInitiated, attributes: .concurrent)
     private let packetSession = PacketSession()
@@ -16,9 +17,8 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     // Lifecycle callbacks and app messages are serialized on control.
     private var sessionID: UUID?
     private var active: RoyToolsTunnelConfiguration?
-    private var inputPending = false
+    private var inputPending = false // Accessed only on input.
     private var startReply: ((Error?) -> Void)?
-    private var reloadReply: ((Data?) -> Void)?
     private var pendingLatencyTests = 0
     private var trafficTimer: DispatchSourceTimer?
     private var trafficPath: NWPathMonitor?
@@ -60,14 +60,14 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 }
                 self.sessionID = id
                 self.previousPayloadSample = startingPayload
-                self.applyNetworkSettings(configuration.mode) { error in
+                self.applyNetworkSettings { error in
                     guard self.sessionID == id else { return }
                     do {
                         if let error { throw error }
                         try RoyToolsTunnelStorage.saveApplied(configuration)
                         self.active = configuration
                         self.packetSession.store(id)
-                        self.readInput()
+                        self.input.async { self.readInput() }
                         self.startOutput(id)
                         self.startTrafficTimer(id)
                         self.publishWidgetProxy(mode: configuration.mode)
@@ -89,7 +89,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             self.stopCore()
             RoyToolsDiagnosticLog.record(.proxy, "停止VPN隧道", source: .tunnel, outcome: .succeeded, code: reason.rawValue)
             self.finishStart(ProviderError.stopped)
-            self.finishReload(.failure(ProviderError.stopped))
             RoyToolsDiagnosticLog.flush()
             completionHandler()
         }
@@ -109,27 +108,25 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 reply(Self.encode(.failure(ProviderError.invalidCommand)))
                 return
             }
-            guard let active = self.active, let id = self.sessionID else {
+            guard let active = self.active, self.sessionID != nil else {
                 reply(Self.encode(.failure(ProviderError.stopped)))
                 return
             }
             switch command {
             case .status:
-                if self.reloadReply == nil {
-                    reply(Self.encode(.success(self.status(active, details: true))))
-                } else {
-                    reply(Self.encode(.failure(ProviderError.busy)))
-                }
+                reply(Self.encode(.success(self.status(active, details: true))))
             case .counters:
                 reply(Self.encode(.success(self.status(active, details: false))))
             case .reload:
-                guard self.reloadReply == nil else {
-                    reply(Self.encode(.failure(ProviderError.busy)))
-                    return
-                }
-                self.reloadReply = reply
                 RoyToolsDiagnosticLog.record(.proxy, "热重载配置", source: .tunnel, outcome: .started)
-                self.reload(id: id, previous: active)
+                do {
+                    let status = try self.reload(previous: active)
+                    RoyToolsDiagnosticLog.record(.proxy, "热重载配置", source: .tunnel, outcome: .succeeded, mode: status.mode)
+                    reply(Self.encode(.success(status)))
+                } catch {
+                    RoyToolsDiagnosticLog.record(.proxy, "热重载配置", level: .error, source: .tunnel, outcome: .failed, error: error)
+                    reply(Self.encode(.failure(error)))
+                }
             }
         }
     }
@@ -139,7 +136,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             reply(Self.encode(.failure(ProviderError.stopped)))
             return
         }
-        guard reloadReply == nil, pendingLatencyTests < 3 else {
+        guard pendingLatencyTests < 3 else {
             reply(Self.encode(.failure(ProviderError.busy)))
             return
         }
@@ -152,7 +149,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             let results = Self.measureLatencies(request, data: data)
             self.control.async {
                 self.pendingLatencyTests -= 1
-                guard self.sessionID == id, self.active == active, self.reloadReply == nil else {
+                guard self.sessionID == id, self.active == active else {
                     reply(Self.encode(.failure(ProviderError.busy)))
                     return
                 }
@@ -176,89 +173,59 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         return .success(RoyToolsTunnelReply(ok: true, proxyLatencies: results))
     }
 
-    private func reload(id: UUID, previous: RoyToolsTunnelConfiguration) {
+    private func reload(previous: RoyToolsTunnelConfiguration) throws -> RoyToolsTunnelReply {
+        let requested = try RoyToolsTunnelStorage.loadRequested()
+        guard requested != previous else { return status(previous, details: true) }
+        checkpointProxyTraffic(Self.proxyPayloadSample(), flush: true)
+        try Self.reloadCore(requested)
         do {
-            let requested = try RoyToolsTunnelStorage.loadRequested()
-            if requested == previous {
-                finishReload(.success(status(previous, details: true)))
-                return
-            }
+            try RoyToolsTunnelStorage.saveApplied(requested)
+        } catch let storageError {
             do {
-                checkpointProxyTraffic(Self.proxyPayloadSample(), flush: true)
-                try Self.reloadCore(requested)
+                try Self.reloadCore(previous)
             } catch {
-                // The core stages validation and new listeners before committing a configuration.
-                finishReload(.failure(error))
-                return
+                // The core validates before committing. If rollback fails, the requested
+                // configuration is still live. A status query must report that revision.
+                active = requested
+                publishWidgetProxy(mode: requested.mode)
+                RoyToolsDiagnosticLog.record(.proxy, "回退代理配置", level: .error, source: .tunnel,
+                                             outcome: .failed, error: error, mode: requested.mode)
             }
-            let changesRoutes = (previous.mode == .music) != (requested.mode == .music)
-            let finish: (Error?) -> Void = { error in
-                guard self.sessionID == id else { return }
-                do {
-                    if let error { throw error }
-                    try RoyToolsTunnelStorage.saveApplied(requested)
-                    self.active = requested
-                    self.publishWidgetProxy(mode: requested.mode)
-                    self.finishReload(.success(self.status(requested, details: true)))
-                } catch {
-                    self.rollback(previous: previous, needsNetworkSettings: changesRoutes, id: id, originalError: error)
-                }
-            }
-            if changesRoutes { applyNetworkSettings(requested.mode, reply: finish) }
-            else { finish(nil) }
-        } catch {
-            finishReload(.failure(error))
+            throw storageError
         }
+        active = requested
+        publishWidgetProxy(mode: requested.mode)
+        return status(requested, details: true)
     }
 
-    private func rollback(previous: RoyToolsTunnelConfiguration, needsNetworkSettings: Bool, id: UUID, originalError: Error) {
-        do {
-            try Self.reloadCore(previous)
-        } catch {
-            stopAfterFailure(error)
-            return
-        }
-        if needsNetworkSettings {
-            applyNetworkSettings(previous.mode) { error in
-                guard self.sessionID == id else { return }
-                if let error { self.stopAfterFailure(error) }
-                else { self.finishReload(.failure(originalError)) }
-            }
-        } else {
-            finishReload(.failure(originalError))
-        }
-    }
-
-    private func applyNetworkSettings(_ mode: RoyToolsTunnelMode, reply: @escaping (Error?) -> Void) {
+    private func applyNetworkSettings(reply: @escaping (Error?) -> Void) {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
         settings.mtu = NSNumber(value: Self.mtu)
         let ipv4 = NEIPv4Settings(addresses: ["198.18.0.1"], subnetMasks: ["255.255.255.252"])
-        if mode == .music {
-            // Music uses an authenticated loopback proxy explicitly selected by RoyTools.
-            ipv4.includedRoutes = [NEIPv4Route(destinationAddress: "198.18.0.0", subnetMask: "255.255.255.252")]
-        } else {
-            ipv4.includedRoutes = [NEIPv4Route.default()]
-            let ipv6 = NEIPv6Settings(addresses: ["fd00:726f:7974::1"], networkPrefixLengths: [64])
-            ipv6.includedRoutes = [NEIPv6Route.default()]
-            settings.ipv6Settings = ipv6
-            let dns = NEDNSSettings(servers: ["198.18.0.2"])
-            dns.matchDomains = [""]
-            settings.dnsSettings = dns
-        }
+        // Keep routes and DNS stable for the entire session. Music mode matches
+        // the authenticated music inbound and sends other flows to DIRECT.
+        ipv4.includedRoutes = [NEIPv4Route.default()]
         settings.ipv4Settings = ipv4
+        let ipv6 = NEIPv6Settings(addresses: ["fd00:726f:7974::1"], networkPrefixLengths: [64])
+        ipv6.includedRoutes = [NEIPv6Route.default()]
+        settings.ipv6Settings = ipv6
+        let dns = NEDNSSettings(servers: ["198.18.0.2"])
+        dns.matchDomains = [""]
+        settings.dnsSettings = dns
         setTunnelNetworkSettings(settings) { error in
             self.control.async { reply(error) }
         }
     }
 
     private func readInput() {
-        guard !inputPending, let id = sessionID, active != nil else { return }
+        // Keep feeding the same packet device while control validates and saves rules.
+        guard !inputPending, let id = packetSession.current else { return }
         inputPending = true
         packetFlow.readPackets { [weak self] packets, _ in
             guard let self else { return }
-            self.control.async {
+            self.input.async {
                 self.inputPending = false
-                if self.sessionID == id, self.active != nil {
+                if self.packetSession.matches(id) {
                     for packet in packets where (1...Self.packetCapacity).contains(packet.count) {
                         packet.withUnsafeBytes { data in
                             _ = RTCoreWritePacket(data.bindMemory(to: UInt8.self).baseAddress, Int32(data.count))
@@ -335,6 +302,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func stopCore() {
         let wasActive = active != nil
         packetSession.store(nil)
+        input.sync {} // Drain any writes that already passed the session check.
         trafficTimer?.cancel()
         trafficTimer = nil
         if sessionID != nil {
@@ -428,7 +396,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func stopAfterFailure(_ error: Error) {
         RoyToolsDiagnosticLog.record(.proxy, "因故障关闭VPN隧道", level: .error, source: .tunnel, error: error)
         stopCore()
-        finishReload(.failure(error))
         cancelTunnelWithError(error)
     }
 
@@ -441,18 +408,6 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             RoyToolsDiagnosticLog.record(.proxy, "启动VPN隧道", source: .tunnel, outcome: .succeeded, mode: active?.mode)
         }
         reply(error)
-    }
-
-    private func finishReload(_ result: Result<RoyToolsTunnelReply, Error>) {
-        guard let reply = reloadReply else { return }
-        reloadReply = nil
-        switch result {
-        case .success(let value):
-            RoyToolsDiagnosticLog.record(.proxy, "热重载配置", source: .tunnel, outcome: .succeeded, mode: value.mode)
-        case .failure(let error):
-            RoyToolsDiagnosticLog.record(.proxy, "热重载配置", level: .error, source: .tunnel, outcome: .failed, error: error)
-        }
-        reply(Self.encode(result))
     }
 
     private static func encode(_ result: Result<RoyToolsTunnelReply, Error>) -> Data? {
@@ -570,9 +525,11 @@ private final class PacketSession {
         lock.unlock()
     }
 
-    func matches(_ id: UUID) -> Bool {
+    var current: UUID? {
         lock.lock()
         defer { lock.unlock() }
-        return self.id == id
+        return id
     }
+
+    func matches(_ id: UUID) -> Bool { current == id }
 }
