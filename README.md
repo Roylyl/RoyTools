@@ -23,19 +23,19 @@
 
 ## 下载与安装
 
-在[GitHub发行页](https://github.com/Roylyl/RoyTools/releases)打开对应版本，展开附件（Assets）。2.3.3首次提供Windows安装包。
+在[GitHub发行页](https://github.com/Roylyl/RoyTools/releases)展开附件（Assets），按设备选择安装包。各平台的版本可能不同，具体变化见[更新日志](CHANGELOG.md)。
 
-| 平台 | 运行要求 | 2.3.3安装方式 |
+| 平台 | 运行要求 | 安装方式 |
 | --- | --- | --- |
-| Windows | x64电脑 | 运行`RoyTools-2.3.3-x64-Setup.exe`，可选择为所有用户或仅为当前用户安装。[Windows指南](windows/README.md) |
+| Windows | Windows10版本2004及以上，x64 | 运行`RoyTools-2.3.4-x64-Setup.exe`，可选择为所有用户或仅为当前用户安装。[Windows指南](windows/README.md) |
 | Mac | Apple芯片，macOS14及以上 | 打开`RoyTools-2.3.3-macOS-arm64.dmg`，将RoyTools拖入「应用程序」，从那里启动。[Mac指南](macos/README.md) |
-| Android | arm64-v8a，Android12及以上 | 安装`RoyTools-2.3.3.apk`。已安装同签名旧版的设备可覆盖更新。 |
+| Android | arm64-v8a，Android12及以上 | 安装`RoyTools-2.3.4.apk`。已安装同签名旧版的设备可覆盖更新。 |
 | iPhone、iPad | iOS17或iPadOS17及以上 | 通过Xcode从源码安装。完整版的VPN需要签名团队具备Packet Tunnel和App Groups能力。免费开发者账户可安装无VPN的「RoyTools Beta」用于听歌和下载。[完整版安装](ios/README.md) · [免费账户安装](ios/iOS免费开发者无VPN版本安装方法.md) |
 
 ## 快速开始
 
 - 听歌时，打开「音乐→全部歌曲」搜索歌名、歌手或专辑，也可从歌单选曲。点底部迷你播放器查看同步歌词和播放队列。
-- 曲库平时读取本地目录。要获取新歌、歌单和分享页索引，点击「音乐→设置→检查曲库更新」。离线时仍可浏览上次保存的目录，播放已下载的歌曲。[曲库仓库](https://github.com/Roylyl/Music) · [网页版播放器](https://roylyl.github.io/music/)
+- 曲库平时读取本地目录。要获取新歌、歌单和分享页索引，点击「音乐→设置→检查曲库更新」。离线时仍可浏览上次保存的目录，播放已下载的歌曲。[曲库仓库](https://github.com/Roylyl/Music) · [网页版播放器](https://roylyl.top/music/)
 - 使用代理时，在「代理→配置」导入自己的HTTPS订阅或本地Clash/Mihomo配置文件，选中后返回代理首页。桌面端可先选「系统代理」，移动端完整版首次连接时按提示允许VPN。分流模式选「默认」即可沿用服务商规则。
 
 ## 音乐播放与下载
@@ -46,7 +46,9 @@
 
 ## 代理分流与节点
 
-代理模式决定哪些流量走代理。在「代理节点」可以选择已代理流量使用的节点或代理组。
+代理模式决定哪些流量走代理。在「代理节点」可以选择使用的节点或代理组。Windows和Android从2.3.4起可在代理开启时直接切换分流模式，已有连接沿用原出口，新连接应用新规则。短暂断网时，代理开关保持开启。
+
+在「代理→配置」中，Windows选择「添加订阅」，Android选择「导入订阅」。可以粘贴订阅地址、客户端一键导入链接、Base64订阅或节点分享链接。批量导入时每行填写一个地址，一次最多20个订阅。节点链接请单独一批导入。
 
 | 模式 | 转发方式 |
 | --- | --- |
@@ -100,7 +102,7 @@ Android和iOS完整版可通过桌面小组件启停代理、切换代理模式�
 | Android | 准备JDK21、Android SDK35并配置发行签名，运行`bash android/gradlew -p android :app:assembleMetaRelease`。 | [发行签名与构建](docs/BUILDING.md#release签名) · [Windows及离线构建](docs/BUILDING.md) |
 | iPhone、iPad | 准备Xcode26或更新版本，在构建Mihomo核心并准备GeoData后，打开`ios/RoyTools.xcodeproj`。 | [Xcode构建与签名](ios/README.md) |
 | Mac | 在Apple芯片Mac上运行`bash macos/build-core.sh`，再运行`bash macos/build-app.sh --helper macos/build/RoyToolsMacCore --dmg`。DMG输出到`macos/build/`。 | [构建、发行签名与公证](macos/README.md#构建) |
-| Windows | 准备Node.js22.12.0及以上、npm、Go1.26和PowerShell7。进入`windows/`后依次运行`npm.cmd ci`和`npm.cmd run dist`。安装包输出到`windows/build/installer/`。 | [构建安装包与直接启动](windows/README.md#从源码构建) · [Windows代理实现](windows/PROXY.md) |
+| Windows | 准备Node.js22.12.0及以上、npm、Go1.26、.NET 8 SDK和PowerShell7。进入`windows/`后依次运行`npm.cmd ci`和`npm.cmd run dist`。安装包输出到`windows/build/installer/`。 | [构建安装包与直接启动](windows/README.md#从源码构建) · [Windows代理实现](windows/PROXY.md) |
 
 ## 来源与许可
 

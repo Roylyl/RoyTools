@@ -16,6 +16,7 @@ files:
   - runtime/RoyTools-Core.exe
   - build/native/RoyTools.Media.exe
   - build/native/RoyTools.Share.exe
+  - build/native/WinUI/**/*
 extraResources:
   - from: ../RoyTools-icon.png
     to: RoyTools-icon.png

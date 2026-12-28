@@ -987,8 +987,24 @@ private class MusicEngine(context: Context) {
         @JavascriptInterface fun share(url: String, title: String, description: String) {
             if (!trustedPage || url.length > 8192) return
             val page = generation
-            val uri = Uri.parse(url)
-            if (uri.scheme != "https" || uri.host != "roylyl.github.io" || uri.userInfo != null) return
+            val input = Uri.parse(url)
+            val legacy = input.encodedAuthority == "roylyl.github.io"
+            if (input.scheme != "https" || (!legacy && input.encodedAuthority != "roylyl.top")) return
+            val path = input.encodedPath ?: return
+            val pageLink = path.startsWith("/music/share/")
+            val id = when {
+                pageLink -> {
+                    val part = path.removePrefix("/music/share/")
+                    Uri.decode(if (legacy) part.removeSuffix(".html") else part)
+                }
+                path == "/music/" -> input.getQueryParameter("track") ?: return
+                else -> return
+            }
+            if (id.isEmpty()) return
+            val encoded = Uri.encode(id).replace("!", "%21").replace("'", "%27")
+                .replace("(", "%28").replace(")", "%29").replace("*", "%2A")
+            val dest = if (pageLink && id != "." && id != "..") "share/$encoded" else "?track=$encoded&full=1"
+            val uri = Uri.parse("https://roylyl.top/music/$dest")
             main.post {
                 if (!trustedPage || page != generation) return@post
                 val activity = currentActivity() ?: return@post

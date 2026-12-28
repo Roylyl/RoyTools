@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 
 const bundled = path.resolve(__dirname, "../../android/app/src/main/assets/music/data");
 const root = "https://raw.githubusercontent.com/Roylyl/Music/main/";
-const site = "https://roylyl.github.io/music/";
+const site = "https://roylyl.top/music/";
 const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
 
 function resourceURL(name, revision) {
@@ -90,6 +90,13 @@ function shareSet(data) {
   return new Set(data);
 }
 
+function shareURL(id, shares) {
+  // Match the web player's canonical link, including punctuation in older track IDs.
+  const encoded = encodeURIComponent(id).replace(/[!'()*]/g, c => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  if (shares.has(id) && id !== "." && id !== "..") return site + "share/" + encoded;
+  return site + "?track=" + encoded + "&full=1";
+}
+
 function createCatalog(folder, fetchImpl) {
   let catalog, shares, byId, externalSources, loading, refreshing;
   async function readLocal(name, parse) {
@@ -103,7 +110,7 @@ function createCatalog(folder, fetchImpl) {
     externalSources = new Map(missing.filter(entry => entry.sourceUrl).map(entry => [entry.id,entry.sourceUrl]));
   }
   function load() {
-    return loading ??= Promise.all([readLocal("catalog.json", decode), readLocal("share-pages.json", shareSet)])
+    return loading ??= Promise.all([readLocal("catalog.json", decode), readLocal("share-pages.json", shareSet).catch(() => new Set())])
       .then(([data, ids]) => { install(data); shares = ids; }).catch(error => { loading = null; throw error; });
   }
   async function updateShare(signal) {
@@ -141,7 +148,7 @@ function createCatalog(folder, fetchImpl) {
   return { load, get catalog() { return catalog; }, getTrack(id) { const track = byId?.get(id); if (!track) throw Error("找不到这首曲目"); return track; },
     externalSource(id) { const url = externalSources?.get(id); if (!url) throw Error("这首曲目没有外部收听链接"); return url; },
     refresh(signal) { return refreshing ??= update(signal).finally(() => { refreshing = null; }); },
-    share(id) { this.getTrack(id); return site + (shares.has(id) ? "share/" + encodeURIComponent(id) + ".html" : "?track=" + encodeURIComponent(id) + "&full=1"); } };
+    share(id) { return shareURL(this.getTrack(id).id, shares); } };
 }
 
 module.exports = { createCatalog, atomicWrite };

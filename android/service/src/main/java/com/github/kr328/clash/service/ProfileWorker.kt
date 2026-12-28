@@ -98,8 +98,9 @@ class ProfileWorker : BaseService() {
             ProfileReceiver.scheduleNext(this, current)
         } catch (error: CancellationException) {
             throw error
-        } catch (e: Exception) {
-            failed(imported.uuid, imported.name, e.message ?: "Unknown")
+        } catch (_: Exception) {
+            // A provider error can contain a signed address. Notifications are visible on the lock screen.
+            failed(imported.uuid, imported.name, "请检查网络、订阅地址或配置内容")
         }
     }
 

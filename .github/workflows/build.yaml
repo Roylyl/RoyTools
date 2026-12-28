@@ -7,7 +7,7 @@ on:
       version:
         description: 'Version (major.minor.patch)'
         required: true
-        default: '2.3.3'
+        default: '2.3.4'
         type: string
 
 permissions:
@@ -47,18 +47,20 @@ jobs:
         with:
           packages: ''
 
-      - name: Install Android SDK35
-        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install Android SDK35 and NDK29
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;29.0.14206865'
+
+      - name: Set up Go for the native proxy core
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache-dependency-path: android/core/src/foss/golang/go.sum
 
       - name: Build ARM64 Debug validation APK
         working-directory: android
-        # Native libraries correspond to the included modified source.
-        # To regenerate them, follow docs/BUILDING.md; this workflow never
-        # accesses a release keystore or falls back from Release to Debug.
         run: |
           [[ "$ROYTOOLS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test -f core/src/main/jniLibs/arm64-v8a/libclash.so
-          test -f core/src/main/jniLibs/arm64-v8a/libbridge.so
+          export ROYTOOLS_GO_ROOT="$(go env GOROOT)"
           test ! -e signing.properties
           chmod +x gradlew
           ./gradlew :app:assembleMetaDebug \

@@ -6,7 +6,11 @@ const path=require('node:path');
 const {createHash}=require('node:crypto');
 const {createProxy}=require('../src/proxy.cjs');
 const {rulesStore}=require('../src/proxy-rules.cjs');
-const {ProxyCore}=require('../src/proxy-rpc.cjs');
+const {ProxyCore,executable}=require('../src/proxy-rpc.cjs');
+class FixtureCore extends ProxyCore {
+ constructor(home,onExit){super(home,onExit,process.env.ROYTOOLS_TEST_CORE||executable);}
+}
+const offlineHarness={Core:FixtureCore,runCore:async()=>({stdout:''}),prepareGeo:async()=>{}};
 
 function release(version,rule='MATCH,DIRECT'){
  const fallback='MATCH,DIRECT', ai={rules:['DOMAIN,ai-'+version+'.example.test,GLOBAL',fallback],providers:{}};
@@ -33,7 +37,7 @@ test('内置清单有效而规则文件损坏时，手动检查并修复同版�
    if(file===path.join(bundled,'routing-rules.json')){probes++;return Buffer.from('incomplete');}
    return originalRead.call(this,file,...args);
  });
- const proxy=createProxy({userData,fetchImpl:async url=>{
+ const proxy=createProxy({...offlineHarness,userData,fetchImpl:async url=>{
    if(offline)throw Error('模拟离线');
    if(new URL(url).pathname.endsWith('routing-version.json'))return new Response(JSON.stringify(published.manifest));
    downloads++;return new Response(published.body);
@@ -60,23 +64,23 @@ test('规则更新在临时核心验收，通过后启用，失败时保留缓�
  const userData=fs.mkdtempSync(path.join(os.tmpdir(),'roytools-update-'));
  const home=path.join(userData,'proxy'), cache=path.join(home,'routing-cache.json');
  let published=release('96.0.0'),offline=false,failStarts=new Set();
- const starts=[], probes=[], stops=[];
+ const starts=[], probes=[], stops=[], sessions=new Set();
  const original=ProxyCore.prototype.call;
  t.mock.method(ProxyCore.prototype,'call',function(op,data,timeout){
    if(op==='stop')stops.push(this);
-   if(op==='start'){
+   if(op==='start'||op==='set-routing'){
      const p=data.profile;
      if(data.takeover==='fixture')probes.push(p.mode);
      else{
-       starts.push({mode:p.mode,version:p.rulesVersion,rules:p.rules,domains:p.musicDomains});
-       if(failStarts.has(p.rulesVersion))return Promise.reject(Error('模拟核心启动失败'));
+       sessions.add(this);starts.push({mode:p.mode,version:p.rulesVersion,rules:p.rules,domains:p.musicDomains});
+       if(failStarts.has(p.rulesVersion))return Promise.reject(Error('模拟分流拒绝'));
      }
      // All core launches are real, restricted to loopback and isolated from host networking.
      return original.call(this,op,{...data,takeover:'fixture'},timeout);
    }
    return original.call(this,op,data,timeout);
  });
- const proxy=createProxy({userData,fetchImpl:async url=>{
+ const proxy=createProxy({...offlineHarness,userData,fetchImpl:async url=>{
    if(offline)throw Error('模拟离线');
    return new Response(new URL(url).pathname.endsWith('routing-version.json')?JSON.stringify(published.manifest):published.body);
  }});
@@ -99,8 +103,8 @@ test('规则更新在临时核心验收，通过后启用，失败时保留缓�
  assert.equal(starts.length,count);assert.equal(stops.length,stopCount);
  assert.equal(proxy.state().connected,true);assert.equal(fs.readFileSync(cache,'utf8'),originalCache);
  published=release('96.0.2');failStarts.add('96.0.2');
- await assert.rejects(proxy.invoke('updateRules'),/已恢复之前的代理连接/);
- assert.deepEqual(starts.slice(-2).map(x=>x.version),['96.0.2','96.0.0']);
+ await assert.rejects(proxy.invoke('updateRules'),/模拟分流拒绝/);
+ assert.deepEqual(starts.at(-1).version,'96.0.2');
  const restored=proxy.state();
  assert.equal(restored.ruleVersion,'96.0.0');assert.equal(restored.connected,true);
  assert.equal(restored.mode,'ai');assert.equal(restored.selectedGroup,'Exit');
@@ -119,8 +123,9 @@ test('规则更新在临时核心验收，通过后启用，失败时保留缓�
    if(to===cache)throw Error('模拟缓存不可写');
    return rename(from,to);
  });
- await assert.rejects(proxy.invoke('updateRules'),/已恢复之前的代理连接/);
+ await assert.rejects(proxy.invoke('updateRules'),/模拟缓存不可写/);
  diskFail.mock.restore();
+ assert.deepEqual(starts.slice(-2).map(x=>x.version),['96.0.3','96.0.2']);
  assert.equal(proxy.state().ruleVersion,'96.0.2');assert.equal(rulesStore(home).version(),'96.0.2');
  assert.equal(proxy.state().groups.find(g=>g.name==='Exit').current,'B');
  for(const [i,mode] of ['rule','music','default','global','direct'].entries()){
@@ -131,14 +136,15 @@ test('规则更新在临时核心验收，通过后启用，失败时保留缓�
    await proxy.invoke('updateRules');
    assert.equal(proxy.state().connected,true);assert.equal(rulesStore(home).version(),version);
    const applies=mode==='rule'||mode==='music';
-   assert.equal(starts.length,count+Number(applies));assert.equal(stops.length,beforeStops+Number(applies));
+   assert.equal(starts.length,count+Number(applies));assert.equal(stops.length,beforeStops);
    if(mode==='rule')assert.equal(starts.at(-1).rules[0],match);
    if(mode==='music')assert.deepEqual(starts.at(-1).domains,published.manifest.music.domainSuffixes);
  }
  await proxy.invoke('setMode',{mode:'ai'});
  const updated=fs.readFileSync(cache,'utf8');
  published=release('96.0.9');failStarts=new Set(['96.0.8','96.0.9']);
- await assert.rejects(proxy.invoke('updateRules'),/旧规则已保留，代理未恢复/);
+ await assert.rejects(proxy.invoke('updateRules'),/模拟分流拒绝/);
  assert.equal(fs.readFileSync(cache,'utf8'),updated);
- assert.equal(proxy.state().connected,false);assert.equal(proxy.state().status,'error');
+ assert.equal(proxy.state().connected,true);assert.equal(proxy.state().status,'connected');
+ assert.equal(stops.length,0);assert.equal(sessions.size,1);
 });

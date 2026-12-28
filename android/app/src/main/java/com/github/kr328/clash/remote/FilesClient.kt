@@ -82,6 +82,11 @@ class FilesClient(private val context: Context) {
         return DC.buildDocumentUri(Authorities.FILES_PROVIDER, documentId)
     }
 
+    suspend fun writeConfiguration(documentId: String, text: String) = withContext(Dispatchers.IO) {
+        val output = checkNotNull(context.contentResolver.openOutputStream(buildDocumentUri(documentId), "wt"))
+        output.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+    }
+
     companion object {
         private val FilesProjection = arrayOf(
             DC.Document.COLUMN_DOCUMENT_ID,

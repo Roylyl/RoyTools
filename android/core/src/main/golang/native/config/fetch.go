@@ -18,6 +18,7 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/provider"
 	clashHttp "github.com/metacubex/mihomo/component/http"
+	"github.com/metacubex/mihomo/roytools/subscription"
 	RB "github.com/metacubex/mihomo/rules/bundle"
 )
 
@@ -39,10 +40,14 @@ type fetchHeader struct {
 }
 
 func openUrl(ctx context.Context, url string) (io.ReadCloser, fetchHeader, error) {
-	response, err := clashHttp.HttpRequest(ctx, url, http.MethodGet, http.Header{"User-Agent": {"ClashMetaForAndroid/" + app.VersionName()}}, nil)
+	response, err := clashHttp.HttpRequest(ctx, url, http.MethodGet, http.Header{"User-Agent": {"ClashMetaForAndroid/" + app.VersionName()}}, nil, clashHttp.WithSubscriptionRedirects())
 
 	if err != nil {
-		return nil, fetchHeader{}, err
+		return nil, fetchHeader{}, fmt.Errorf("订阅请求失败，请检查地址与网络")
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		response.Body.Close()
+		return nil, fetchHeader{}, fmt.Errorf("订阅请求失败（HTTP %d）", response.StatusCode)
 	}
 
 	return response.Body, fetchHeader{
@@ -55,7 +60,7 @@ func openContent(url string) (io.ReadCloser, error) {
 	return app.OpenContent(url)
 }
 
-func fetch(url *U.URL, file string) (fetchHeader, error) {
+func fetch(url *U.URL, file string, mainProfile bool) (fetchHeader, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -69,7 +74,7 @@ func fetch(url *U.URL, file string) (fetchHeader, error) {
 	case "content":
 		reader, err = openContent(url.String())
 	default:
-		err = fmt.Errorf("unsupported scheme %s of %s", url.Scheme, url)
+		err = fmt.Errorf("不支持此订阅地址类型")
 	}
 
 	if err != nil {
@@ -78,6 +83,9 @@ func fetch(url *U.URL, file string) (fetchHeader, error) {
 
 	defer reader.Close()
 
+	if mainProfile {
+		return header, writeFile(file, io.LimitReader(reader, subscription.MaxBytes+1))
+	}
 	return header, writeFile(file, reader)
 }
 
@@ -159,7 +167,7 @@ func FetchAndValid(
 	if _, err := os.Stat(configPath); os.IsNotExist(err) || force {
 		url, err := U.Parse(url)
 		if err != nil {
-			return err
+			return fmt.Errorf("订阅地址格式错误")
 		}
 
 		bytes, _ := json.Marshal(&Status{
@@ -171,7 +179,7 @@ func FetchAndValid(
 
 		reportStatus(string(bytes))
 
-		header, err := fetch(url, configPath)
+		header, err := fetch(url, configPath, true)
 		if err != nil {
 			return err
 		}
@@ -181,6 +189,9 @@ func FetchAndValid(
 
 	defer runtime.GC()
 
+	if err := normalizeProfile(configPath); err != nil {
+		return err
+	}
 	rawCfg, err := UnmarshalAndPatch(path)
 	if err != nil {
 		return err
@@ -235,7 +246,7 @@ func FetchAndValid(
 			}
 		}
 
-		_, _ = fetch(url, ps)
+		_, _ = fetch(url, ps, false)
 	})
 
 	bytes, _ := json.Marshal(&Status{

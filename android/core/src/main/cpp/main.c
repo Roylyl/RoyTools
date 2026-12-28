@@ -378,6 +378,15 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeWriteOverride(JNIEnv *env, 
     writeOverride(slot, _content);
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeApplySessionRouting(JNIEnv *env, jobject thiz,
+                                                                         jstring path, jstring content) {
+    TRACE_METHOD();
+    scoped_string _path = get_string(path);
+    scoped_string _content = get_string(content);
+    return applySessionRouting(_path, _content) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeClearOverride(JNIEnv *env, jobject thiz,
                                                                    jint slot) {

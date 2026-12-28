@@ -39,9 +39,11 @@ internal object ProxyTrafficNetwork {
         val timeZone = TimeZone.getDefault()
         Clash.notifyTimeZoneChanged(timeZone.id, timeZone.getOffset(System.currentTimeMillis()) / 1000)
         val connectivity = context.getSystemService<ConnectivityManager>()
-        val selected = connectivity?.allNetworks?.asSequence()
-            ?.mapNotNull { connectivity.getNetworkCapabilities(it) }
-            ?.filter(::isUnderlying)?.minByOrNull(::priority)
+        val selected = runCatching {
+            connectivity?.allNetworks?.asSequence()
+                ?.mapNotNull { connectivity.getNetworkCapabilities(it) }
+                ?.filter(::isUnderlying)?.minByOrNull(::priority)
+        }.getOrNull()
         Clash.setTrafficNetwork(typeOf(selected))
     }
 }

@@ -2,14 +2,14 @@
 .SYNOPSIS
 使用JDK21与Android SDK35构建RoyTools，不安装或操作手机。
 .EXAMPLE
-.\构建.ps1 -Version 2.3.3 -BuildType Release -OutputDirectory ([Environment]::GetFolderPath('Desktop'))
+.\构建.ps1 -Version 2.3.4 -BuildType Release -OutputDirectory ([Environment]::GetFolderPath('Desktop'))
 .NOTES
 Release需要仓库外密钥，使用signing.properties或ROYTOOLS_KEYSTORE_* / ROYTOOLS_KEY_*环境变量。
 Debug沿用本机Android调试密钥，请勿将其误认为新生成的正式发行密钥。
 #>
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.3.3',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.3.4',
     [ValidateSet('Debug', 'Release')][string]$BuildType = 'Debug',
     [string]$OutputDirectory = $PSScriptRoot,
     [string]$JavaHome = $env:JAVA_HOME,
@@ -35,11 +35,6 @@ if (-not (Test-Jdk21 $JavaHome)) {
 if (-not $JavaHome) { throw '未找到JDK21，请设置JAVA_HOME或传入-JavaHome。' }
 if (-not (Test-Path -LiteralPath (Join-Path $AndroidSdk 'platforms\android-35\android.jar') -PathType Leaf)) {
     throw '未找到Android SDK35，请设置ANDROID_HOME或传入-AndroidSdk。'
-}
-foreach ($library in @('libclash.so','libbridge.so')) {
-    if (-not (Test-Path -LiteralPath (Join-Path $androidProject "core\src\main\jniLibs\arm64-v8a\$library") -PathType Leaf)) {
-        throw '缺少arm64原生库，请先按docs/BUILDING.md运行android/scripts/build-native.ps1。'
-    }
 }
 if ($BuildType -eq 'Release' -and -not $env:ROYTOOLS_KEYSTORE_PATH -and -not (Test-Path -LiteralPath (Join-Path $androidProject 'signing.properties'))) {
     throw 'Release尚未配置签名。请使用仓库外密钥和签名环境变量，或本机signing.properties。'

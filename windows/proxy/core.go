@@ -4,12 +4,11 @@ package main
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,7 +21,6 @@ import (
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/adapter/outboundgroup"
-	coreauth "github.com/metacubex/mihomo/component/auth"
 	cfg "github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
@@ -31,6 +29,7 @@ import (
 	lc "github.com/metacubex/mihomo/listener/config"
 	proxyhttp "github.com/metacubex/mihomo/listener/http"
 	"github.com/metacubex/mihomo/listener/mixed"
+	mihomolog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/sys/windows"
@@ -41,6 +40,7 @@ type message struct {
 	ID                        int
 	Op, Node, Group, Takeover string
 	Profile                   json.RawMessage
+	Resume                    bool
 }
 type group struct {
 	Name       string   `json:"name"`
@@ -55,31 +55,54 @@ type listenerState struct {
 	Host     string `json:"host"`
 }
 type engine struct {
-	home       string
-	running    bool
-	order      routeSelection
-	music      *proxyhttp.Listener
-	endpoint   *listenerState
-	lan        *lanProxy
-	systemPort int
-	bridge     net.Conn
-	takeover   string
-	uplink     string
+	home                 string
+	running              bool
+	order                routeSelection
+	routing              routingSession
+	music                *proxyhttp.Listener
+	endpoint             *listenerState
+	lan                  *lanProxy
+	systemPort           int
+	bridge               net.Conn
+	probePending         bool
+	takeover             string
+	uplink               *uplinkMonitor
+	tunnelReleasePending bool
+	takeoverWarning      string
+	systemBinding        string
 }
 
-func (e *engine) close() error {
-	var tunErr error
+func (e *engine) closeTunnel() error {
 	if e.bridge != nil {
+		var ack string
+		if e.probePending {
+			// Drain a delayed status before writing to a backpressured pipe.
+			e.bridge.SetReadDeadline(time.Now().Add(2 * time.Second))
+			fmt.Fscanln(e.bridge, &ack)
+			e.probePending = false
+		}
 		e.bridge.SetDeadline(time.Now().Add(8 * time.Second))
 		_, writeErr := fmt.Fprintln(e.bridge, "stop")
-		var ack string
 		_, readErr := fmt.Fscanln(e.bridge, &ack)
 		e.bridge.Close()
 		e.bridge = nil
 		if writeErr != nil || readErr != nil || ack != "stopped" {
-			tunErr = errors.New("虚拟网卡尚未确认释放")
+			return errors.New("虚拟网卡尚未确认释放")
 		}
 	}
+	return nil
+}
+
+func (e *engine) close() error {
+	e.uplink.close()
+	e.uplink = nil
+	tunErr := e.closeTunnel()
+	if e.tunnelReleasePending {
+		tunErr = errors.New("虚拟网卡尚未确认释放")
+	}
+	e.tunnelReleasePending = false
+	e.takeoverWarning = ""
+	e.systemBinding = ""
 	restoreErr := releaseWinInet(e.home)
 	if e.music != nil {
 		e.music.Close()
@@ -96,6 +119,8 @@ func (e *engine) close() error {
 		executor.Shutdown()
 		e.running = false
 	}
+	e.routing.releaseFiles()
+	e.routing = routingSession{}
 	e.takeover = ""
 	return errors.Join(tunErr, restoreErr)
 }
@@ -134,29 +159,41 @@ func (e *engine) status() any {
 	if e.lan != nil {
 		lanPort = e.lan.endpoint.Port
 	}
-	return map[string]any{"groups": groups, "nodes": e.order.nodes, "globalChoices": globalChoices, "up": up, "down": down, "port": e.systemPort, "lanPort": lanPort, "musicProxy": e.endpoint}
+	return map[string]any{
+		"groups": groups, "nodes": e.order.nodes, "globalChoices": globalChoices, "up": up, "down": down,
+		"port": e.systemPort, "lanPort": lanPort, "musicProxy": e.endpoint,
+		"waitingForNetwork": e.uplink != nil && e.uplink.current == nil, "takeover": e.takeover,
+		"mode": e.routing.mode, "rulesVersion": e.routing.version,
+		"tunnelReleasePending": e.tunnelReleasePending, "takeoverWarning": e.takeoverWarning,
+	}
 }
-func defaultInterface() (string, error) {
-	var idx uint32
-	if err := windows.GetBestInterfaceEx(&windows.SockaddrInet4{Addr: [4]byte{1, 1, 1, 1}}, &idx); err != nil {
-		return "", err
-	}
-	nic, err := net.InterfaceByIndex(int(idx))
-	if err != nil {
-		return "", err
-	}
-	if isRoyToolsAdapter(nic.Name) {
-		return "", errors.New("RoyTools虚拟网卡已被另一会话使用")
-	}
-	return nic.Name, nil
-}
+
+// Mihomo's mixed listener needs the same port for both transports.
+// Windows can allocate a free TCP port that is already in use for UDP.
 func localPort() (int, error) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+	var lastErr error
+	for i := 0; i < 16; i++ {
+		// Ephemeral TCP allocations on Windows are sequential. If the first
+		// port collides with a UDP reservation, skip that whole neighbourhood.
+		port := 0
+		if i > 0 {
+			port = 16384 + rand.IntN(65536-16384)
+		}
+		ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		addr := ln.Addr().(*net.TCPAddr)
+		udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: addr.IP, Port: addr.Port})
+		ln.Close()
+		lastErr = err
+		if err == nil {
+			udp.Close()
+			return addr.Port, nil
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port, nil
+	return 0, fmt.Errorf("未找到可同时监听TCP和UDP的本地端口：%w", lastErr)
 }
 func checkMixed(port int) error {
 	socket, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
@@ -222,6 +259,8 @@ func makeWindowsLANProxy(port int) (*lanProxy, error) {
 }
 func (e *engine) handle(m message) (any, error) {
 	switch m.Op {
+	case "normalize-subscription":
+		return normalizeSubscription(m.Profile)
 	case "inspect":
 		var doc map[string]any
 		var body string
@@ -252,12 +291,8 @@ func (e *engine) handle(m message) (any, error) {
 			return nil, errors.New("无效接管方式")
 		}
 		if m.Takeover == "tun" {
-			switch serviceState() {
-			case "installed":
-				return nil, errors.New("RoyTools代理服务已停止，请在设置中选择「授权或修复」")
-			case "ready":
-			default:
-				return nil, errors.New("无法使用RoyTools代理服务，请在设置中授权或修复")
+			if err := requireTunnelService(); err != nil {
+				return nil, err
 			}
 		}
 		if err := releaseWinInet(e.home); err != nil {
@@ -278,13 +313,23 @@ func (e *engine) handle(m message) (any, error) {
 		raw.MixedPort = port
 		raw.BindAddress = "127.0.0.1"
 		raw.AllowLan = false
-		if m.Takeover == "tun" {
-			nic, err := defaultInterface()
-			if err != nil {
-				return nil, err
+		succeed := false
+		defer func() {
+			if !succeed {
+				e.close()
 			}
-			raw.Interface = nic
-			e.uplink = nic
+		}()
+		if m.Takeover != "fixture" {
+			e.uplink, err = startUplinkMonitor()
+			if m.Takeover == "tun" {
+				if err != nil {
+					return nil, errors.New("无法监视Windows网络接口")
+				}
+				if e.uplink.current == nil {
+					return nil, errNoUplink
+				}
+				raw.Interface = e.uplink.current.Name
+			}
 		}
 		config, err := cfg.ParseRawConfig(raw)
 		if err != nil {
@@ -300,20 +345,27 @@ func (e *engine) handle(m message) (any, error) {
 		e.running = true
 		e.order = order
 		executor.ApplyConfig(config, true)
-		succeed := false
-		defer func() {
-			if !succeed {
-				e.close()
+		// A competing process may claim the port between the probe and bind.
+		// Retry just the listener before granting any network takeover.
+		for attempt := 0; ; attempt++ {
+			if listener.GetPorts().MixedPort == port {
+				if err = checkMixed(port); err == nil {
+					break
+				}
+			} else {
+				err = errors.New("端口未绑定")
 			}
-		}()
-		if listener.GetPorts().MixedPort != port || checkMixed(port) != nil {
-			return nil, errors.New("本地代理监听失败")
+			if attempt == 2 {
+				return nil, fmt.Errorf("本地代理监听失败：%w", err)
+			}
+			port, err = localPort()
+			if err != nil {
+				return nil, err
+			}
+			listener.ReCreateMixed(port, tunnel.Tunnel)
 		}
 		e.systemPort = port
 		for name, node := range req.GroupSelections {
-			if name == "GLOBAL" && req.Mode != "default" {
-				continue
-			}
 			if p := tunnel.Proxies()[name]; p != nil {
 				if g, ok := p.Adapter().(outboundgroup.SelectAble); ok {
 					_ = g.Set(node)
@@ -321,20 +373,10 @@ func (e *engine) handle(m message) (any, error) {
 			}
 		}
 		if req.Mode == "music" {
-			var key [24]byte
-			if _, err = rand.Read(key[:]); err != nil {
-				return nil, err
-			}
-			pass := hex.EncodeToString(key[:])
-			user := "roytools"
-			auth := coreauth.NewAuthenticator([]coreauth.AuthUser{{User: user, Pass: pass}})
-			e.music, err = proxyhttp.NewWithConfig(lc.AuthServer{Enable: true, Listen: "127.0.0.1:0", AuthStore: la.NewAuthStore(auth)}, inbound.NewListenConfig(), tunnel.Tunnel, inbound.WithInName(musicInbound))
+			e.music, e.endpoint, err = newMusicListener()
 			if err != nil {
 				return nil, err
 			}
-			_, p, _ := net.SplitHostPort(e.music.Address())
-			num, _ := strconv.Atoi(p)
-			e.endpoint = &listenerState{Host: "127.0.0.1", Port: num, Username: user, Password: pass}
 		}
 		if req.LANPort > 0 {
 			e.lan, err = makeWindowsLANProxy(req.LANPort)
@@ -354,34 +396,51 @@ func (e *engine) handle(m message) (any, error) {
 			}
 		}
 		e.takeover = m.Takeover
+		e.routing = newRoutingSession(req)
 		succeed = true
 		return e.status(), nil
+	case "set-routing":
+		if err := e.setRouting(m.Profile); err != nil {
+			return nil, err
+		}
+		return e.status(), nil
+	case "switch-takeover":
+		if err := e.switchTakeover(m.Takeover, windowsTakeover); err != nil {
+			return nil, err
+		}
+		return e.status(), nil
 	case "status":
+		if e.tunnelReleasePending {
+			e.confirmTunnelRelease(activeRoyToolsAdapter)
+		}
+		if e.takeover == "tun" || e.takeover == "system" {
+			e.refreshUplink(m.Resume)
+		}
 		switch e.takeover {
 		case "system":
-			active, err := readOptions()
-			if err != nil || active.Flags&2 == 0 || active.Server != fmt.Sprintf("127.0.0.1:%d", e.systemPort) {
-				return nil, errors.New("Windows系统代理已被更改")
+			if err := checkSystemProxy(e.systemPort); err != nil {
+				return nil, err
 			}
 		case "tun":
-			nic, err := net.InterfaceByName(e.uplink)
-			if err != nil || nic.Flags&net.FlagUp == 0 {
-				return nil, errors.New("原网络连接已断开，请重新连接代理")
-			}
-			e.bridge.SetDeadline(time.Now().Add(2 * time.Second))
-			_, err = fmt.Fprintln(e.bridge, "status")
-			var reply string
-			if err == nil {
-				_, err = fmt.Fscanln(e.bridge, &reply)
-			}
-			e.bridge.SetDeadline(time.Time{})
-			if err != nil || reply != "ready" {
-				return nil, errors.New("RoyTools虚拟网卡已断开")
+			if err := e.checkTunnel(); err != nil {
+				return nil, err
 			}
 		}
 		return e.status(), nil
 	case "connections":
 		return statistic.DefaultManager.Snapshot(), nil
+	case "restore-defaults":
+		if !e.running || e.routing.mode != "default" {
+			return nil, errors.New("请在默认模式下恢复服务商选择")
+		}
+		for _, p := range tunnel.Proxies() {
+			if group, ok := p.Adapter().(interface{ ResetSelection() }); ok {
+				group.ResetSelection()
+			} else if auto, ok := p.Adapter().(outboundgroup.SelectAble); ok {
+				auto.ForceSet("")
+			}
+		}
+		return e.status(), nil
 	case "select":
 		p := tunnel.Proxies()[m.Group]
 		if p == nil {
@@ -417,7 +476,18 @@ func (e *engine) latencyTarget(name, node string) C.Proxy {
 	return nil
 }
 
+var (
+	errProbeFailed  = errors.New("暂时无法读取代理状态")
+	errProxyChanged = errors.New("Windows系统代理已被更改")
+	errTunnelLost   = errors.New("RoyTools虚拟网卡未响应")
+)
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "capabilities" {
+		fmt.Println("switch-takeover-v1")
+		fmt.Println("set-routing-v1")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "service-state" {
 		fmt.Println(serviceState())
 		return
@@ -454,6 +524,8 @@ func main() {
 	C.SetHomeDir(home)
 	C.SetConfig(filepath.Join(home, "config.yaml"))
 	// Keep protocol frames apart from third-party log output.
+	// Mihomo's URI converter may include a rejected share link in warnings.
+	mihomolog.SetLevel(mihomolog.SILENT)
 	output := os.Stdout
 	os.Stdout = os.Stderr
 	e := &engine{home: home}
@@ -466,6 +538,16 @@ func main() {
 		reply := map[string]any{"id": id, "value": v}
 		if err != nil {
 			reply["error"] = err.Error()
+			switch err {
+			case errNoUplink:
+				reply["code"] = "NO_UPLINK"
+			case errProbeFailed:
+				reply["code"] = "PROBE_FAILED"
+			case errProxyChanged:
+				reply["code"] = "PROXY_CHANGED"
+			case errTunnelLost:
+				reply["code"] = "TUNNEL_LOST"
+			}
 		}
 		lock.Lock()
 		defer lock.Unlock()

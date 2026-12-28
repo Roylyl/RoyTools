@@ -2,23 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' roy-media:; media-src roy-media:; connect-src 'self' roy-media:; base-uri 'none'; form-action 'none'">
-  <title>RoyTools</title>
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="music.css"><script defer src="dialogs.js"></script><script defer src="music-player.js"></script><script defer src="app.js"></script><script defer src="shell.js"></script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; media-src roy-media:; connect-src roy-media:; base-uri 'none'; form-action 'none'">
+  <title>RoyTools音频会话</title>
+  <script defer src="music-player.js"></script>
+  <script defer src="audio-session.js"></script>
 </head>
-<body>
-  <header class="titlebar">RoyTools</header>
-  <div class="window">
-    <nav aria-label="主导航">
-      <a href="#proxy"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>代理</a>
-      <a href="#music"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 17V6l12-3v12M8 9l12-3"/><ellipse cx="5.5" cy="18" rx="2.5" ry="2"/><ellipse cx="17.5" cy="16" rx="2.5" ry="2"/></svg>音乐</a>
-      <a href="#settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.7 2.4-2 .9L5 5.5 3 9l1.8 1.6v2.8L3 15l2 3.5 2.3-.8 2 .9.7 2.4h4l.7-2.4 2-.9 2.3.8 2-3.5-1.8-1.6v-2.8L21 9l-2-3.5-2.3.8-2-.9L14 3Z"/><circle cx="12" cy="12" r="3"/></svg>设置</a>
-      <a href="#about"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.3"/></svg>关于</a>
-    </nav>
-    <main>
-      <!--MUSIC--><section id="proxy" hidden></section><section id="settings" hidden></section><section id="about" hidden></section></main>
-  </div>
-<dialog id="desktop-dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title"></h2><div class="dialog-content"></div><div class="actions"><button type="button" id="dialog-cancel">取消</button><button value="ok" id="dialog-ok" class="primary">确定</button></div></form></dialog><div id="desktop-status" role="status" hidden></div></body>
+<body><audio preload="none"></audio></body>
 </html>

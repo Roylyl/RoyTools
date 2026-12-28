@@ -221,6 +221,16 @@ object Clash {
         Bridge.nativeClearOverride(slot.ordinal)
     }
 
+    fun applySessionRouting(profile: File, configuration: ConfigurationOverride): Boolean = try {
+        Bridge.nativeApplySessionRouting(
+            profile.absolutePath,
+            ConfigurationOverrideJson.encodeToString(ConfigurationOverride.serializer(), configuration)
+        )
+    } catch (error: UnsatisfiedLinkError) {
+        // An older JNI library must not crash the VPN process or trigger a full reload.
+        throw IllegalStateException("当前代理核心不支持在线切换分流，请更新应用", error)
+    }
+
     fun queryConfiguration(): UiConfiguration {
         return Json.Default.decodeFromString(
             UiConfiguration.serializer(),

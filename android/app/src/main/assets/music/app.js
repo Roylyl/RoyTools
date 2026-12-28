@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const APP_VERSION='20261203-android-1', SHELL_VERSION='roylyl-music-shell-20261203-1';
+  const APP_VERSION='20261203-android-2', SHELL_VERSION='roylyl-music-shell-20261203-2';
   const ROOT = 'https://raw.githubusercontent.com/Roylyl/Music/main/';
   const $ = id => document.getElementById(id);
   const musicSelectTitles={artist:'歌手','sort-primary':'第一顺序','sort-secondary':'第二顺序','sort-direction':'方向'};
@@ -1054,8 +1054,9 @@
   }
   async function shareTrack(t,notify=message=>status(message)) {
     if (!t) return;
-    const id=encodeURIComponent(t.id),root='https://roylyl.github.io/music/';
-    const link=catalogSync.hasSharePage(t.id)?`${root}share/${id}.html`:`${root}?track=${id}&full=1`;
+    const id=encodeURIComponent(t.id).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+    const root='https://roylyl.top/music/';
+    const link=catalogSync.hasSharePage(t.id)&&t.id!=='.'&&t.id!=='..'?`${root}share/${id}`:`${root}?track=${id}&full=1`;
     if(nativeCall('share',link,'',''))return;
     if (navigator.share) {
       try { await navigator.share({url:link}); return; }
@@ -1118,13 +1119,34 @@
     return list.map((t,i)=>canPlay(t)?trackRows([t],false,i+offset):`<div class="track-row unavailable"><div class="track-copy"><strong>${esc(t.title)}</strong><small>${esc(t.artist)}</small></div><span class="source-label" title="音源尚未入库">${t.sourceUrl?`<a href="${esc(t.sourceUrl)}" target="_blank" rel="noopener noreferrer">${t.sourceStatus==='purchasable'?'待购入':'外部收听'} ↗</a>`:'待补音源'}</span></div>`).join('');
   }
   const navigationKey='roylyl-music-navigation';
+  // WebView history survives a reload but not a new process. Store only routes, never menus or search text.
+  const launchPage=history.state?.[navigationKey]?null:read('last-page',null);
+  let restoringPage=false;
+  function saveMusicPage() {
+    save('last-page',{view,album:selected?.tracks[0]?.id,artist:artistContext,playlist:activePlaylist?.id,full:isFullOpen()});
+  }
+  function restoreMusicPage(page) {
+    restoringPage=true;
+    try {
+      // Use the normal navigation functions to rebuild the back stack and validate catalog entries.
+      if(page.view==='playlist'||page.view==='favorites')openMusicPage('playlists');
+      if(['downloads','activeDownloads','cacheSettings'].includes(page.view))openMusicPage('settings');
+      if(page.view==='playlist')showPlaylist(page.playlist);
+      else openMusicPage(page.view);
+      if(page.view==='albums'){
+        if(page.album)openAlbum(albums.find(a=>a.tracks.some(t=>t.id===page.album)));
+        else if(page.artist&&[...$('artist').options].some(o=>o.value===page.artist))openArtist(page.artist);
+      }
+      if(page.full===true&&current)openFull();
+    } finally {restoringPage=false;}
+  }
   let navigationDepth=history.state?.[navigationKey]?.depth||0, navigationReady=false;
   let fullPageScroll=null, playerOriginDepth=null, openingPlayerDestination=false;
   let motionSequence=0, applyingMotion=null, committedMotion=null;
   let historyBackPending=false, historyBackTimeout, rootNavigationState;
   function runMusicNavigation(direction, update) {
     if(historyBackPending)return;
-    if(applyingMotion||!nativeReady||!window.RoyToolsMusicBridge)return update();
+    if(restoringPage||applyingMotion||!nativeReady||!window.RoyToolsMusicBridge)return update();
     applyingMotion={id:++motionSequence,direction};
     try{return update();}
     finally{if(!historyBackPending)commitMusicNavigation();}
@@ -2873,6 +2895,7 @@
     navigationReady=true;
     if(!sharedId&&history.state?.[navigationKey]?.pageSchema===2)restoreNavigation(history.state[navigationKey]);
     else {if(!sharedId){view='home';selected=null;activePlaylist=null;artistContext=null;navigationDepth=0;render();}rememberNavigation();}
+    if(!sharedId&&launchPage&&view==='home'&&!navigationDepth&&!isFullOpen())restoreMusicPage(launchPage);
     nativeCatalogReady=true;nativeLibraryData=null;notifyNativeLibrary();
     warmAlbumGrid();
     for(const [action,position] of nativePendingCommands.splice(0))nativeCommand(action,position);
@@ -3184,9 +3207,10 @@
       miniPlayerVisible:!!current&&!inPlayerFlow&&!overlayOpen};
   }
   function notifyNativeNavigation() {
-    if(!nativeReady||applyingMotion)return;
+    if(!nativeReady||applyingMotion||restoringPage)return;
     const snapshot=nativeNavigationState(),state=JSON.stringify(snapshot);
     if(state===nativeLastNavigation)return;
+    if(nativeCatalogReady&&!historyBackPending)saveMusicPage();
     nativeLastNavigation=state;nativeCall('onNavigationState',state);
     if(['settings','cacheSettings'].includes(snapshot.pageKey))notifyNativeSettings(true);
   }

@@ -7,6 +7,44 @@ const path = require("node:path");
 const {setTimeout: delay} = require("node:timers/promises");
 const {createMusic} = require("../src/music.cjs");
 
+test("歌曲分享使用网页正式地址，随包曲库无需联网或手动更新", async t => {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(),"roytools-share-"));
+  const requests = [];
+  const music = createMusic({userData,fetchImpl:url=>{requests.push(url);throw Error("离线");}});
+  t.after(async () => {await music.close();await fs.rm(userData,{recursive:true,force:true});});
+  const share = id => music.invoke("share",{id});
+  assert.equal(await share("apple-9faa100a15829f95"),"https://roylyl.top/music/share/apple-9faa100a15829f95");
+  assert.equal(await share("other-Beyond-1989-真的見証-d01-t01"),
+    "https://roylyl.top/music/share/other-Beyond-1989-%E7%9C%9F%E7%9A%84%E8%A6%8B%E8%A8%BC-d01-t01");
+  await assert.rejects(share("https://example.org/"),/找不到这首曲目/);
+  assert.deepEqual(requests,[]);
+});
+
+test("旧分享索引按曲目ID精确匹配，未收录时只分享对应播放页，手动刷新后切换至分享页", async t => {
+  const userData = await fs.mkdtemp(path.join(os.tmpdir(),"roytools-share-cache-"));
+  const folder = path.join(userData,"music");
+  await fs.mkdir(folder);
+  const ids = ["歌 !'()*#&","歌 !'()*#&2"];
+  const tracks = ids.map((id,i)=>({id,title:"同名",album:"专辑",artist:"歌手",src:i+".mp3",cover:"cover.webp"}));
+  await fs.writeFile(path.join(folder,"catalog.json"),JSON.stringify({version:"1.0.0",tracks,appleMusic:{entries:{},favorites:[],playlists:[]}}));
+  await fs.writeFile(path.join(folder,"share-pages.json"),JSON.stringify([ids[0]]));
+  const requests = [];
+  const music = createMusic({userData,fetchImpl:async url=>{
+    requests.push(url);
+    if (url==="https://roylyl.top/music/share-pages.js") return new Response("window.RoylylMusicShareIds=new Set("+JSON.stringify(ids)+");");
+    if (url.endsWith("catalog-version.json")) return Response.json({schemaVersion:1,catalog:"catalog.json",version:"1.0.0"});
+    throw Error("未知请求");
+  }});
+  t.after(async () => {await music.close();await fs.rm(userData,{recursive:true,force:true});});
+  const share = id => music.invoke("share",{id});
+  const encoded = "%E6%AD%8C%20%21%27%28%29%2A%23%26";
+  assert.equal(await share(ids[0]),"https://roylyl.top/music/share/"+encoded);
+  assert.equal(await share(ids[1]),"https://roylyl.top/music/?track="+encoded+"2&full=1");
+  assert.deepEqual(requests,[]);
+  await music.invoke("refresh");
+  assert.equal(await share(ids[1]),"https://roylyl.top/music/share/"+encoded+"2");
+});
+
 test("手动更新与失败回退、下载队列控制、共享缓存及离线恢复", async t => {
   const userData = await fs.mkdtemp(path.join(os.tmpdir(),"roytools-win-music-"));
   const tracks = Array.from({length:8},(_,i) => ({id:"local"+i,title:"歌曲"+i,artist:"歌手",album:"专辑",src:"artist/"+i+".mp3",
@@ -67,8 +105,8 @@ test("手动更新与失败回退、下载队列控制、共享缓存及离线�
   let updated = await call("refresh");
   assert.equal(updated.catalog.version,raw.version);
   assert.equal(updated.catalog.playlists[0].title,"新增歌单");
-  assert((await call("share",{id:"local0"})).endsWith("/share/local0.html"));
-  assert((await call("share",{id:"local1"})).endsWith("?track=local1&full=1"));
+  assert.equal(await call("share",{id:"local0"}),"https://roylyl.top/music/share/local0");
+  assert.equal(await call("share",{id:"local1"}),"https://roylyl.top/music/?track=local1&full=1");
   assert.deepEqual(updated.catalog.favoriteTrackIds,["local0"]);
   assert.equal(await call("externalSource",{id:"external"}),external);
   await assert.rejects(call("externalSource",{id:"invalid"}),/没有外部收听链接/);

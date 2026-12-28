@@ -3,13 +3,14 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $build = Join-Path $project 'build/native'
 $source = Join-Path $project 'native/MediaBridge.cs'
+$speed = Join-Path $project 'native/NetworkSpeed.cs'
 $output = Join-Path $build 'RoyTools.Media.exe'
 $shareSource = Join-Path $project 'native/ShareBridge.cs'
 $shareOutput = Join-Path $build 'RoyTools.Share.exe'
 function NeedsBuild($inputFile, $binary) {
     !(Test-Path $binary) -or (Get-Item $inputFile).LastWriteTimeUtc -ge (Get-Item $binary).LastWriteTimeUtc
 }
-$buildMedia = NeedsBuild $source $output
+$buildMedia = (NeedsBuild $source $output) -or (NeedsBuild $speed $output)
 $buildShare = NeedsBuild $shareSource $shareOutput
 if (!$buildMedia -and !$buildShare) { return }
 New-Item -Type Directory -Force $build | Out-Null
@@ -29,7 +30,7 @@ $metadata = Join-Path $env:WINDIR 'System32/WinMetadata'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $common = @('/nologo','/nowarn:1701','/platform:x64','/optimize+',"/reference:$metadata/Windows.Foundation.winmd","/reference:$metadata/Windows.Storage.winmd","/reference:$reference/Facades/System.Runtime.dll","/reference:$reference/Facades/System.Collections.dll","/reference:$reference/Facades/System.Runtime.InteropServices.WindowsRuntime.dll")
 if ($buildMedia) {
-    & $compiler @common /target:exe /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll "/reference:$metadata/Windows.Media.winmd" "/out:$output" $source
+    & $compiler @common /target:exe /reference:System.Web.Extensions.dll /reference:Microsoft.CSharp.dll "/reference:$metadata/Windows.Media.winmd" "/out:$output" $source $speed
     if ($LASTEXITCODE) { throw 'Windows媒体控件未能编译。' }
 }
 if ($buildShare) {

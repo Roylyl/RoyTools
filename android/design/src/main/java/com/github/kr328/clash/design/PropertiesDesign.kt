@@ -3,6 +3,7 @@ package com.github.kr328.clash.design
 import android.content.Context
 import android.view.View
 import com.github.kr328.clash.core.model.FetchStatus
+import com.github.kr328.clash.core.model.SubscriptionInput
 import com.github.kr328.clash.design.databinding.DesignPropertiesBinding
 import com.github.kr328.clash.design.dialog.ModelProgressBarConfigure
 import com.github.kr328.clash.design.dialog.requestModelTextInput
@@ -115,6 +116,8 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
         }
     }
 
+    fun sourceLabel(source: String?): String = source?.let { android.net.Uri.parse(it).host }.orEmpty()
+
     fun inputUrl() {
         if (profile.type == Profile.Type.External)
             return
@@ -124,13 +127,13 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
                 initial = profile.source,
                 title = context.getText(if (compactEditor) R.string.proxy_profiles_subscription_url else R.string.url),
                 hint = context.getText(R.string.profile_url),
-                error = context.getText(R.string.accept_http_content),
-                validator = ValidatorHttpUrl
+                error = context.getText(R.string.proxy_profiles_invalid_link),
+                validator = { SubscriptionInput.singleURL(it) != null }
             )
 
-            if (url != profile.source) {
-                profile = profile.copy(source = url)
-            }
+            if (url == profile.source) return@launch
+            val address = SubscriptionInput.singleURL(url) ?: return@launch
+            profile = profile.copy(source = address)
         }
     }
 
@@ -186,7 +189,7 @@ class PropertiesDesign(context: Context) : Design<PropertiesDesign.Request>(cont
     private fun ModelProgressBarConfigure.applyFrom(status: FetchStatus) {
         when (status.action) {
             FetchStatus.Action.FetchConfiguration -> {
-                text = context.getString(R.string.format_fetching_configuration, status.args[0])
+                text = context.getString(R.string.proxy_profiles_processing)
                 isIndeterminate = true
             }
             FetchStatus.Action.FetchProviders -> {

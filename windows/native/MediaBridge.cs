@@ -31,5 +31,60 @@ class MediaBridge {
  }
  static void Inspect(bool control=false){var manager=Await(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());foreach(var s in manager.GetSessions()){var properties=Await(s.TryGetMediaPropertiesAsync());if(properties.Title=="RoyTools SMTC test"||properties.Title=="RoyTools lyric update"){if(control){Await(s.TryPauseAsync());Await(s.TrySkipNextAsync());Await(s.TryChangePlaybackPositionAsync(TimeSpan.FromMilliseconds(5000).Ticks));}Send(new{type="inspection",title=properties.Title,artist=properties.Artist,status=s.GetPlaybackInfo().PlaybackStatus.ToString(),positionMs=s.GetTimelineProperties().Position.TotalMilliseconds,hasArtwork=properties.Thumbnail!=null,source=s.SourceAppUserModelId});return;}}Send(new{type="inspection",missing=true});}
  static void Clear(){Controls.PlaybackStatus=MediaPlaybackStatus.Closed;Controls.IsEnabled=false;Controls.DisplayUpdater.ClearAll();Controls.DisplayUpdater.Update();Duration=0;CanSeek=false;if(Artwork!=null){Artwork.Dispose();Artwork=null;}}
- [MTAThread]static int Main(string[] args){SelfTest=Array.IndexOf(args,"--self-test")>=0;Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);try{SetCurrentProcessExplicitAppUserModelID("io.github.roylyl.roytools");Player=new MediaPlayer();Player.CommandManager.IsEnabled=false;Controls=Player.SystemMediaTransportControls;Controls.ButtonPressed+=(sender,e)=>{int index=e.Button==SystemMediaTransportControlsButton.Play?1:e.Button==SystemMediaTransportControlsButton.Pause?2:e.Button==SystemMediaTransportControlsButton.Next?4:e.Button==SystemMediaTransportControlsButton.Previous?5:0;if(index>0)Send(new{type="command",command="media",index=index});};Controls.PlaybackPositionChangeRequested+=(sender,e)=>{if(CanSeek&&Duration>0)Send(new{type="command",command="seek",ms=Math.Min(Duration,e.RequestedPlaybackPosition.TotalMilliseconds)});};Clear();Send(new{type="ready"});string line;while((line=Console.ReadLine())!=null){try{dynamic m=Json.DeserializeObject(line);string command=Text(m,"command");if(command=="update")Update(m);else if(command=="position")Position(Number(m,"positionMs"));else if(command=="clear")Clear();else if(command=="inspect"&&SelfTest)Inspect();else if(command=="test-control"&&SelfTest)Inspect(true);else if(command=="stop")break;}catch(Exception e){Send(new{type="error",reason=e.Message});}}Clear();Player.Dispose();return 0;}catch(Exception e){Console.Error.Write(e.Message);return 1;}}
+ // Independent of the active track and of whether the user has enabled Mihomo.
+ static readonly NetworkSpeed Network = new NetworkSpeed();
+ static int readingSpeed;
+ static void PublishSpeed(object state) {
+    if (Interlocked.Exchange(ref readingSpeed,1) != 0) return;
+    try {
+        double up, down;
+        try { Network.Read(out up,out down); }
+        catch { Send(new {type="speed"}); return; }
+        Send(new {type="speed",up=up,down=down});
+    }
+    catch (IOException) { /* The parent closed its pipe. */ }
+    finally { Interlocked.Exchange(ref readingSpeed,0); }
+ }
+ [MTAThread]
+ static int Main(string[] args) {
+    SelfTest=Array.IndexOf(args,"--self-test")>=0;
+    Console.InputEncoding=new UTF8Encoding(false);
+    Console.OutputEncoding=new UTF8Encoding(false);
+    try {
+        SetCurrentProcessExplicitAppUserModelID("io.github.roylyl.roytools");
+        Player=new MediaPlayer();
+        Player.CommandManager.IsEnabled=false;
+        Controls=Player.SystemMediaTransportControls;
+        Controls.ButtonPressed+=(sender,e)=>{
+            int index=e.Button==SystemMediaTransportControlsButton.Play?1:
+                e.Button==SystemMediaTransportControlsButton.Pause?2:
+                e.Button==SystemMediaTransportControlsButton.Next?4:
+                e.Button==SystemMediaTransportControlsButton.Previous?5:0;
+            if(index>0)Send(new{type="command",command="media",index=index});
+        };
+        Controls.PlaybackPositionChangeRequested+=(sender,e)=>{
+            if(CanSeek&&Duration>0)Send(new{type="command",command="seek",ms=Math.Min(Duration,e.RequestedPlaybackPosition.TotalMilliseconds)});
+        };
+        Clear();
+        Send(new{type="ready"});
+        using(var speed=SelfTest?null:new Timer(PublishSpeed,null,0,1000)) {
+            string line;
+            while((line=Console.ReadLine())!=null) {
+                try {
+                    dynamic m=Json.DeserializeObject(line);
+                    string command=Text(m,"command");
+                    if(command=="update")Update(m);
+                    else if(command=="position")Position(Number(m,"positionMs"));
+                    else if(command=="clear")Clear();
+                    else if(command=="inspect"&&SelfTest)Inspect();
+                    else if(command=="test-control"&&SelfTest)Inspect(true);
+                    else if(command=="stop")break;
+                } catch(Exception e){Send(new{type="error",reason=e.Message});}
+            }
+        }
+        Clear();
+        Player.Dispose();
+        return 0;
+    } catch(Exception e){Console.Error.Write(e.Message);return 1;}
+ }
 }

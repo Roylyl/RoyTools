@@ -143,8 +143,10 @@ class PropertiesActivity : BaseActivity<PropertiesDesign>() {
                     setResult(RESULT_OK)
 
                     finish()
-                } catch (e: Exception) {
-                    showExceptionToast(e)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    showToast(R.string.proxy_profiles_import_failed, ToastDuration.Long)
                 }
             }
         }

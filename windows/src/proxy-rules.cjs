@@ -8,28 +8,58 @@ function compare(a,b) {
   const left=a.split('.').map(Number), right=b.split('.').map(Number);
   return left[0]-right[0] || left[1]-right[1] || left[2]-right[2];
 }
-async function fetchLimited(url, limit, fetchImpl=fetch) {
+async function fetchLimited(url, limit, fetchImpl=fetch, options={}) {
   const signal=AbortSignal.timeout(30000);
-  let response;
-  for(let redirects=0;redirects<=5;redirects++){
-    if(new URL(url).protocol!=='https:')throw Error('地址须使用HTTPS');
-    response=await fetchImpl(url,{signal,cache:'no-store',redirect:'manual'});
-    if(![301,302,303,307,308].includes(response.status))break;
-    const location=response.headers.get('location');await response.body?.cancel();
-    if(!location||redirects===5)throw Error('订阅重定向无效');
-    url=new URL(location,url).href;
+  // Opt-in HTTP applies only to a directly supplied subscription. Rule updates
+  // always use HTTPS, and a redirect can never downgrade an HTTPS request.
+  let secure=!options.allowHttp;
+  const seen=new Set();
+  function validate(raw,base){
+    let next;
+    try{next=new URL(raw,base);}catch{throw Error('重定向地址无效');}
+    if(next.username||next.password)throw Error('请使用不含登录凭据的订阅地址');
+    if(next.protocol==='https:')secure=true;
+    else if(secure||next.protocol!=='http:')throw Error('地址须使用HTTPS');
+    next.hash='';
+    return next.href;
   }
-  if (!response.ok || new URL(response.url||url).protocol!=='https:') throw Error('下载失败，请检查地址和网络');
-  const reader=response.body.getReader();const chunks=[];let length=0;
-  try {
-    while (true) {
-      const {done,value}=await reader.read();if(done) break;
-      length+=value.byteLength;
-      if (length>limit) throw Error('文件超过允许的大小');
-      chunks.push(value);
+  url=validate(url);
+  for(let redirects=0;redirects<=5;redirects++){
+    if(seen.has(url))throw Error('订阅重定向循环');
+    seen.add(url);
+    let response;
+    try{
+      response=await fetchImpl(url,{signal,cache:'no-store',credentials:'omit',redirect:'manual',headers:options.headers});
+    }catch(error){
+      if(!options.headers)throw error;
+      throw Error(signal.aborted?'连接超时，请稍后重试':'下载失败，请检查地址和网络');
     }
-  } finally { await reader.cancel().catch(()=>{}); }
-  return Buffer.concat(chunks);
+    if([301,302,303,307,308].includes(response.status)){
+      const location=response.headers.get('location');await response.body?.cancel();
+      if(!location||redirects===5)throw Error('订阅重定向无效');
+      url=validate(location,url);
+      continue;
+    }
+    if(!response.ok){
+      await response.body?.cancel();
+      const reason=({401:'订阅凭据无效或已过期',403:'服务商拒绝访问，请检查订阅状态',404:'订阅地址不存在',410:'订阅已失效',429:'请求过于频繁，请稍后重试'})[response.status];
+      throw Error((options.headers&&reason||'下载失败，请检查地址和网络')+'（HTTP '+response.status+'）');
+    }
+    validate(response.url||url);
+    if(!response.body)throw Error('服务器返回空内容');
+    const reader=response.body.getReader();const chunks=[];let length=0;
+    try {
+      while(true){
+        let part;
+        try{part=await reader.read();}catch{throw Error(signal.aborted?'下载超时，请稍后重试':'下载中断，请重试');}
+        if(part.done)break;
+        length+=part.value.byteLength;
+        if(length>limit)throw Error('文件超过允许的大小');
+        chunks.push(part.value);
+      }
+    } finally { await reader.cancel().catch(()=>{}); }
+    return Buffer.concat(chunks);
+  }
 }
 function validMusicDomain(domain) {
   if (typeof domain !== 'string' || domain.length > 253 || /[^a-z0-9.-]/.test(domain)) return false;

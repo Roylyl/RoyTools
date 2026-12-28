@@ -29,6 +29,11 @@
     <string name="proxy_profiles_import_file">导入配置文件</string>
     <string name="proxy_profiles_update_subscriptions">更新全部订阅</string>
     <string name="proxy_profiles_subscription_url">订阅地址</string>
+    <string name="proxy_profiles_import_hint">订阅链接或节点列表，每行一条</string>
+    <string name="proxy_profiles_import_error">请检查订阅链接或节点内容</string>
+    <string name="proxy_profiles_invalid_link">请输入一个有效的订阅链接</string>
+    <string name="proxy_profiles_import_failed">未能导入配置，请检查地址、网络或配置内容</string>
+    <string name="proxy_profiles_import_result">已导入%1$d个配置，%2$d个未能导入</string>
     <string name="proxy_profiles_edit">编辑配置</string>
     <string name="proxy_profiles_replace_file">更换文件</string>
     <string name="proxy_profiles_processing">正在处理配置…</string>

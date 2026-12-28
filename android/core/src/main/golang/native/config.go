@@ -61,6 +61,14 @@ func writeOverride(slot C.int, content C.c_string) {
 	config.WriteOverride(config.OverrideSlot(slot), c)
 }
 
+//export applySessionRouting
+func applySessionRouting(path, content C.c_string) C.int {
+	if config.ApplySessionRouting(C.GoString(path), C.GoString(content)) {
+		return 1
+	}
+	return 0
+}
+
 //export clearOverride
 func clearOverride(slot C.int) {
 	config.ClearOverride(config.OverrideSlot(slot))

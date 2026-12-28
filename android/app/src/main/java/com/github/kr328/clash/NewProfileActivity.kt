@@ -10,6 +10,8 @@ import androidx.lifecycle.lifecycleScope
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setUUID
+import com.github.kr328.clash.core.model.SubscriptionInput
+import com.github.kr328.clash.remote.FilesClient
 import com.github.kr328.clash.design.NewProfileDesign
 import com.github.kr328.clash.design.R
 import com.github.kr328.clash.design.model.ProfileProvider
@@ -164,12 +166,20 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
     }
 
     private suspend fun createProfileByQrCode(url: String) {
-        createDraft(Profile.Type.Url, url)
+        val item = try {
+            SubscriptionInput.parse(url).singleOrNull()
+        } catch (_: IllegalArgumentException) { null }
+        if (item == null) {
+            design?.showExceptionToast(getString(R.string.proxy_profiles_import_error))
+            return
+        }
+        val type = if (item.url == null) Profile.Type.File else Profile.Type.Url
+        createDraft(type, item.url.orEmpty(), item.name, item.content)
     }
 
     private var creating: Job? = null
 
-    private fun createDraft(type: Profile.Type, source: String = "", label: String? = null) {
+    private fun createDraft(type: Profile.Type, source: String = "", label: String? = null, text: String? = null) {
         if (creating?.isActive == true) return
         creating = launch {
             try {
@@ -184,6 +194,16 @@ class NewProfileActivity : BaseActivity<NewProfileDesign>() {
                 }
                 val name = label ?: getString(R.string.new_profile)
                 val uuid = withContext(Dispatchers.IO) { manager.create(type, name, source) }
+                if (text != null) {
+                    try {
+                        FilesClient(this@NewProfileActivity).writeConfiguration("$uuid/config.yaml", text)
+                    } catch (error: Exception) {
+                        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                            runCatching { manager.release(uuid) }
+                        }
+                        throw error
+                    }
+                }
                 launchProperties(uuid)
             } catch (_: TimeoutCancellationException) {
                 design?.showExceptionToast("配置服务未连接，请再点一次重试")

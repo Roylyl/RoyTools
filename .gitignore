@@ -13,6 +13,7 @@ cmake-build-*/
 /android/app/src/main/assets/geosite.dat
 /android/app/src/main/assets/ASN.mmdb
 /android/app/src/main/assets/BundleMRS.7z
+/android/core/src/main/jniLibs/*/*.so.new
 
 # Xcode and generated iOS build inputs
 DerivedData/
@@ -35,6 +36,10 @@ __pycache__/
 *.iml
 .vscode/
 .fleet/
+.vs/
+*.suo
+*.csproj.user
+*.pubxml.user
 local.properties
 /gradle-app.setting
 /captures/
@@ -54,6 +59,7 @@ RoyTools-Android-签名密钥/
 *.provisionprofile
 *.developerprofile
 .netrc
+.npmrc
 .env
 .env.*
 !.env.example
@@ -99,6 +105,7 @@ google-services.json
 *.profdata
 *.hprof
 *.log
+*.log.[0-9]*
 /output/
 /outputs/
 /dist/
@@ -126,11 +133,22 @@ roytools-novpn.*/
 /source-exports/
 /RoyTools-source-*/
 /RoyTools-*.zip
-/profiles.json
-/subscriptions.json
-/proxy-configs.json
-/nodes.json
-/config-backups.json
+profiles.json
+subscriptions.json
+proxy-configs.json
+nodes.json
+config-backups.json
+selected-profile.json
+saved-profiles.json
+active-config.json
+system-proxy.json
+RoyToolsMacProxy/
+**/files/imported/
+**/files/pending/
+**/files/processing/
+**/databases/profiles
+**/databases/profiles-*
+shared_prefs/
 /*.yaml
 /*.yml
 /*.conf
@@ -180,11 +198,11 @@ Desktop.ini
 **/telegram-chat/
 **/chat-media/
 **/chat-downloads/
-/telegram-credentials.json
-/telegram-config.json
-/bot-token.txt
-/chat-history*.json
-/chat-history*.jsonl
+telegram-credentials.json
+telegram-config.json
+bot-token.txt
+chat-history*.json
+chat-history*.jsonl
 *.db-wal
 *.db-shm
 
@@ -196,6 +214,16 @@ Desktop.ini
 **/AIforHK-*.yml
 **/AIforHK-*.conf
 **/roylyl-verge-*/providers/
+subscription.txt
+subscriptions.txt
+subscription.yaml
+subscription.yml
+subscriptions.yaml
+subscriptions.yml
+nodes.txt
+nodes.yaml
+nodes.yml
+*.local.json
 *.local.yaml
 *.local.yml
 *.local.conf
@@ -214,8 +242,11 @@ Desktop.ini
 /windows/.cache/
 /windows/.npm/
 /windows/.gocache/
-/windows/native/bin/
-/windows/native/obj/
+/windows/.nuget/
+/windows/native/**/bin/
+/windows/native/**/obj/
+/windows/proxy/*.test.exe
+/windows/proxy/*.test
 /windows/out/
 /windows/dist/
 /windows/**/*.tmp
@@ -223,8 +254,23 @@ Desktop.ini
 # Windows installer copies and local application data
 /RoyTools-*-Setup.exe
 /windows/RoyTools-*-Setup.exe
+window.json
+window.json.*.tmp
 **/proxy/preferences.json
 **/proxy/preferences-damaged-*.json
 **/proxy/wininet-lease.json
 **/proxy/routing-cache.json
+**/proxy/*.tmp
+**/proxy/config.yaml
+**/proxy/config.yml
+**/proxy/cache.db
+**/proxy/providers/
+**/proxy/validation/
+**/proxy/verify-rules-*/
+**/proxy/geoip.metadb
+**/proxy/geoip.dat
+**/proxy/geosite.dat
+**/proxy/ASN.mmdb
 **/music/library-state.json
+**/music/library-state.json.*.tmp
+**/music/media/

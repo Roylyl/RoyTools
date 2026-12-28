@@ -79,7 +79,7 @@
                     app:enabled="@{profile.type != Type.File}"
                     app:icon="@drawable/ic_outline_inbox"
                     app:placeholder="@string/accept_http_content"
-                    app:text="@{profile.source}"
+                    app:text="@{self.sourceLabel(profile.source)}"
                     app:title="@{compactEditor ? @string/proxy_profiles_subscription_url : @string/url}" />
 
                 <com.github.kr328.clash.design.view.ActionTextField

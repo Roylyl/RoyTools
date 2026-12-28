@@ -75,9 +75,7 @@ object ProxyWidgetState {
             val override = Clash.queryOverride(Clash.OverrideSlot.Session)
             if (ProxyModePreferences.choice(override) != choice || choice == "rule") {
                 ProxyModePreferences.apply(context, override, choice)
-                Clash.patchOverride(Clash.OverrideSlot.Session, override)
-                ProxyModePreferences.save(context, choice)
-                context.sendOverrideChanged()
+                ProxyModePreferences.commit(context, override)
             }
             query(context).apply {
                 putBoolean(KEY_SUCCESS, true)

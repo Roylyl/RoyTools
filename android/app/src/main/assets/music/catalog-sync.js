@@ -2,7 +2,7 @@
 (() => {
   const ROOT='https://raw.githubusercontent.com/Roylyl/Music/main/';
   const DB='roylyl-music-catalog-v1',STORE='catalog',KEY='current',SHARE_KEY='share-pages';
-  const SHARE_INDEX='https://roylyl.github.io/music/share-pages.js';
+  const SHARE_INDEX='https://roylyl.top/music/share-pages.js';
   const semver=value=>typeof value==='string'&&/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value);
   const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
   const text=value=>typeof value==='string'&&value.length>0&&value.length<=2048;

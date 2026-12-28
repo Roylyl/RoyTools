@@ -1,7 +1,7 @@
 {
   "name": "roytools-windows",
   "productName": "RoyTools",
-  "version": "2.3.3",
+  "version": "2.3.4",
   "private": true,
   "description": "音乐与Mihomo代理",
   "author": "Roylyl",
@@ -11,9 +11,10 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "prestart": "node node_modules/electron/install.js && npm run build:media",
+    "prestart": "node node_modules/electron/install.js && npm run build:media && npm run build:winui",
     "start": "electron .",
     "build:media": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-media.ps1",
+    "build:winui": "pwsh -NoProfile -NonInteractive -File scripts/build-winui.ps1",
     "build:proxy": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File proxy/build.ps1",
     "test": "node --test tests/*.test.cjs",
     "dist": "pwsh -NoProfile -NonInteractive -File scripts/build-installer.ps1"

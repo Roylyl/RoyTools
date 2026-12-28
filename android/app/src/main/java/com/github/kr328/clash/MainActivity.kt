@@ -83,8 +83,33 @@ class MainActivity : BaseActivity<MainDesign>() {
     }
     private enum class SettingsPage { Home, Theme, About, Background }
     private var forwardPanel: com.github.kr328.clash.forward.ForwardPanel? = null
-    private var selectedTab = 0
+    private val pagePreferences by lazy { getSharedPreferences("roytools_settings", MODE_PRIVATE) }
+    private var selectedTab = TAB_MUSIC
     private var settingsPage = SettingsPage.Home
+    private var restoreForwardSettings = false
+    private enum class ChildPage { Profiles, Nodes, Lan, Update }
+    private var pendingChild: ChildPage? = null
+
+    // Persist destination names only. Never replay an editor, a chat, a share
+    // intent or a system permission request after the process has exited.
+    private fun openChild(page: ChildPage) {
+        val target = when (page) {
+            ChildPage.Profiles -> ProfilesActivity::class.intent
+            ChildPage.Nodes -> ProxyActivity::class.intent
+            ChildPage.Lan -> OverrideSettingsActivity::class.intent
+                .putExtra(OverrideSettingsActivity.EXTRA_LAN_ONLY, true)
+            ChildPage.Update -> Intent(this, UpdateActivity::class.java)
+        }
+        startActivity(target)
+        pagePreferences.edit().putString("last_child", page.name).apply()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingChild == null && pagePreferences.contains("last_child")) {
+            pagePreferences.edit().remove("last_child").apply()
+        }
+    }
     private var snapshotJob: Job? = null
     private var trafficJob: Job? = null
     private var proxyActionJob: Job? = null
@@ -125,6 +150,7 @@ class MainActivity : BaseActivity<MainDesign>() {
         if (tab != TAB_MUSIC) musicPanel?.onStop()
         val current = design ?: return
         selectedTab = tab
+        pagePreferences.edit().putInt("last_tab", tab).apply()
         when (tab) {
             TAB_MUSIC -> {
                 val panel = musicPanel ?: MusicPanel(this).also { created ->
@@ -144,7 +170,11 @@ class MainActivity : BaseActivity<MainDesign>() {
             TAB_FORWARD -> {
                 val panel = forwardPanel ?: com.github.kr328.clash.forward.ForwardPanel(this).also { created ->
                     forwardPanel = created
-                    created.onNavigationChanged = { secondary -> if(selectedTab == TAB_FORWARD) current.headerTitle(if(secondary) "转发设置" else null) }
+                    created.onNavigationChanged = { secondary ->
+                        pagePreferences.edit().putBoolean("last_forward_settings", secondary).apply()
+                        if (selectedTab == TAB_FORWARD) current.headerTitle(if (secondary) "转发设置" else null)
+                    }
+                    if (restoreForwardSettings) created.restoreSettings()
                 }
                 current.showForward(panel.view)
                 current.headerTitle(if(panel.isSecondary) "转发设置" else null)
@@ -168,12 +198,13 @@ class MainActivity : BaseActivity<MainDesign>() {
         val current = design ?: return
         if (animated && (page == settingsPage || selectedTab != TAB_SETTINGS)) return
         settingsPage = page
+        pagePreferences.edit().putString("last_settings_page", page.name).apply()
         when (page) {
             SettingsPage.Home -> current.showSettings(uiStore.darkMode,
                 onTheme = { showSettingsPage(SettingsPage.Theme, animated = true) },
                 onAbout = { showSettingsPage(SettingsPage.About, animated = true) },
                 onBackground = { showSettingsPage(SettingsPage.Background, animated = true) },
-                onCheckUpdates = { startActivity(Intent(this, UpdateActivity::class.java)) })
+                onCheckUpdates = { openChild(ChildPage.Update) })
             SettingsPage.Background -> current.showBackground(
                 autoRestart = packageManager.getComponentEnabledSetting(
                     android.content.ComponentName(this, RestartReceiver::class.java)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -382,6 +413,10 @@ class MainActivity : BaseActivity<MainDesign>() {
 
         selectTab(selectedTab)
         consumeMusicIntent(intent)
+        pendingChild?.let { page ->
+            pendingChild = null
+            if (activityStarted && !isFinishing) openChild(page)
+        }
         readProxyStatus(design)
 
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
@@ -406,14 +441,9 @@ class MainActivity : BaseActivity<MainDesign>() {
                             try { applyUpdatedRoutingRules() }
                             finally { if (currentCoroutineContext().isActive) readProxyStatus(design) }
                         }
-                        MainDesign.Request.OpenLanSharing ->
-                            startActivity(OverrideSettingsActivity::class.intent.putExtra(
-                                OverrideSettingsActivity.EXTRA_LAN_ONLY, true
-                            ))
-                        MainDesign.Request.OpenProxy ->
-                            startActivity(ProxyActivity::class.intent)
-                        MainDesign.Request.OpenProfiles ->
-                            startActivity(ProfilesActivity::class.intent)
+                        MainDesign.Request.OpenLanSharing -> openChild(ChildPage.Lan)
+                        MainDesign.Request.OpenProxy -> openChild(ChildPage.Nodes)
+                        MainDesign.Request.OpenProfiles -> openChild(ChildPage.Profiles)
                         MainDesign.Request.AddProxyTile -> addProxyTile()
                         MainDesign.Request.AddProxyWidget -> addProxyWidget()
                     }
@@ -560,6 +590,7 @@ class MainActivity : BaseActivity<MainDesign>() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pendingChild = null
         when (intent.getStringExtra("roytools_tab")) {
             "music" -> selectTab(TAB_MUSIC)
             "proxy" -> selectTab(TAB_PROXY)
@@ -584,20 +615,29 @@ class MainActivity : BaseActivity<MainDesign>() {
         source.removeExtra("roytools_music_position")
     }
     override fun onCreate(savedInstanceState: Bundle?) {
+        val prefs = pagePreferences
         val requested = when (intent.getStringExtra("roytools_tab")) {
+            "music" -> TAB_MUSIC
             "proxy" -> TAB_PROXY
             "refresh" -> TAB_REFRESH
             "settings" -> TAB_SETTINGS
-            else -> TAB_MUSIC
+            else -> null
         }
         selectedTab = if (savedInstanceState?.containsKey("selected_tab") == true) {
             val stored = savedInstanceState.getInt("selected_tab")
             (if (savedInstanceState.getInt("navigation_schema", 1) < 2) stored + 1 else stored).coerceIn(TAB_MUSIC, TAB_FORWARD)
-        } else requested
-        settingsPage = savedInstanceState?.getString("settings_page")?.let { name ->
-            SettingsPage.entries.firstOrNull { it.name == name }
-        } ?: SettingsPage.Home
-        val prefs = getSharedPreferences("roytools_settings", MODE_PRIVATE)
+        } else requested ?: prefs.getInt("last_tab", TAB_MUSIC).takeIf { it in TAB_MUSIC..TAB_FORWARD } ?: TAB_MUSIC
+        restoreForwardSettings = requested == null && selectedTab == TAB_FORWARD &&
+            prefs.getBoolean("last_forward_settings", false)
+        if (savedInstanceState == null && requested == null && intent.action == Intent.ACTION_MAIN) {
+            val last = prefs.getString("last_child", null)
+            pendingChild = ChildPage.entries.firstOrNull {
+                it.name == last && selectedTab == (if (it == ChildPage.Update) TAB_SETTINGS else TAB_PROXY)
+            }
+        }
+        val settingsName = savedInstanceState?.getString("settings_page")
+            ?: if (requested == null && selectedTab == TAB_SETTINGS) prefs.getString("last_settings_page", null) else null
+        settingsPage = SettingsPage.entries.firstOrNull { it.name == settingsName } ?: SettingsPage.Home
         if (!prefs.getBoolean("theme_initialized", false)) {
             uiStore.darkMode = DarkMode.Auto
             prefs.edit().putBoolean("theme_initialized", true).apply()

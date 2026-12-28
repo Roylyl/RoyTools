@@ -4,11 +4,45 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/metacubex/mihomo/adapter"
+	"github.com/metacubex/mihomo/adapter/outbound"
 	processMode "github.com/metacubex/mihomo/component/process"
 	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 )
+
+func TestLiveRoutingSwitchPreservesSubscription(t *testing.T) {
+	path := t.TempDir()
+	activeRouting = &routingBase{path: path, mode: tunnel.Global, processMode: processMode.FindProcessOff}
+	original, providers := tunnel.Proxies(), tunnel.Providers()
+	mode, lookup := tunnel.Mode(), tunnel.FindProcessMode()
+	t.Cleanup(func() {
+		activeRouting = nil
+		ClearOverride(OverrideSlotSession)
+		tunnel.UpdateProxies(original, providers)
+		tunnel.SetMode(mode)
+		tunnel.SetFindProcessMode(lookup)
+	})
+	direct := adapter.NewProxy(outbound.NewDirect())
+	tunnel.UpdateProxies(map[string]C.Proxy{"DIRECT": direct}, nil)
+	music := `{"mode":"rule","roytools-preset":"music","roytools-proxy-rules":["MATCH,DIRECT"]}`
+	if !ApplySessionRouting(path, music) || tunnel.Mode() != tunnel.Rule || tunnel.FindProcessMode() != processMode.FindProcessStrict {
+		t.Fatal("music mode did not activate process matching")
+	}
+	if ApplySessionRouting(path+"-other", "{}") || ApplySessionRouting(path, `{"mode":"rule","roytools-preset":"ai","roytools-proxy-rules":["INVALID"]}`) {
+		t.Fatal("accepted a stale profile or malformed rules")
+	}
+	if ReadOverride(OverrideSlotSession) != music || tunnel.Mode() != tunnel.Rule {
+		t.Fatal("failed switch changed active mode")
+	}
+	if !ApplySessionRouting(path, `{"mode":"direct"}`) || tunnel.Mode() != tunnel.Direct {
+		t.Fatal("direct mode not applied")
+	}
+	if !ApplySessionRouting(path, "{}") || tunnel.Mode() != tunnel.Global || tunnel.FindProcessMode() != processMode.FindProcessOff || tunnel.Proxies()["DIRECT"] != direct {
+		t.Fatal("did not restore subscription defaults with the existing proxy instance")
+	}
+}
 
 func TestSessionRoutingPreservesSubscriptionAndDistinguishesGlobalMode(t *testing.T) {
 	home := C.Path.HomeDir()
@@ -36,7 +70,7 @@ func TestSessionRoutingPreservesSubscriptionAndDistinguishesGlobalMode(t *testin
 			cfg.FindProcessMode = processMode.FindProcessOff
 			cfg.Rule = slices.Clone(originalRules)
 			WriteOverride(OverrideSlotSession, tt.session)
-			if err := patchOverride(cfg, ""); err != nil {
+			if err := patchOverride(cfg, nil); err != nil {
 				t.Fatal(err)
 			}
 			if cfg.Mode != tt.mode || cfg.RoyToolsForceGlobal != tt.force {

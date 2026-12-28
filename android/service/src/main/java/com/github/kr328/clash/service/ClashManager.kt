@@ -9,6 +9,7 @@ import com.github.kr328.clash.service.data.SelectionDao
 import com.github.kr328.clash.service.remote.IClashManager
 import com.github.kr328.clash.service.remote.ILogObserver
 import com.github.kr328.clash.service.store.ServiceStore
+import com.github.kr328.clash.service.util.ProxyModePreferences
 import com.github.kr328.clash.service.util.sendOverrideChanged
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -74,14 +75,11 @@ class ClashManager(private val context: Context) : IClashManager,
     }
 
     override fun patchOverride(slot: Clash.OverrideSlot, configuration: ConfigurationOverride) {
-        if (slot == Clash.OverrideSlot.Session && configuration.routingPreset in setOf("ai", "roylyl")) {
-            store.activeProfile?.let { id ->
-                BundledRoutingRules.install(context, java.io.File(context.filesDir, "imported/$id"))
-            }
+        if (slot == Clash.OverrideSlot.Session) {
+            ProxyModePreferences.commit(context, configuration)
+            return
         }
         Clash.patchOverride(slot, configuration)
-        if(slot==Clash.OverrideSlot.Session)com.github.kr328.clash.service.util.ProxyModePreferences.save(context,configuration)
-
         context.sendOverrideChanged()
     }
 

@@ -47,6 +47,7 @@ object Bridge {
 
     external fun nativeReadOverride(slot: Int): String
     external fun nativeWriteOverride(slot: Int, content: String)
+    external fun nativeApplySessionRouting(path: String, content: String): Boolean
     external fun nativeClearOverride(slot: Int)
     external fun nativeQueryConfiguration(): String
     external fun nativeSubscribeLogcat(callback: LogcatInterface)

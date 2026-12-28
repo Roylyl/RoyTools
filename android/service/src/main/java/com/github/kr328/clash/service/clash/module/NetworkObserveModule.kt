@@ -3,6 +3,7 @@ package com.github.kr328.clash.service.clash.module
 import android.app.Service
 import android.net.*
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.getSystemService
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
@@ -10,13 +11,14 @@ import com.github.kr328.clash.service.util.asSocketAddressText
 import com.github.kr328.clash.service.util.ProxyTrafficNetwork
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 
 class NetworkObserveModule(service: Service) : Module<Network?>(service) {
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
-    private val networks: Channel<Network?> = Channel(Channel.UNLIMITED)
+    private val networks: Channel<Network?> = Channel(Channel.CONFLATED)
     @Volatile private var observing = false
     private val request = NetworkRequest.Builder().apply {
         addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -29,60 +31,73 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service) {
 
     private data class NetworkInfo(
         @Volatile var losingMs: Long = 0,
-        @Volatile var dnsList: List<InetAddress> = emptyList(),
+        @Volatile var link: LinkProperties? = null,
         @Volatile var capabilities: NetworkCapabilities? = null,
     ) {
-        fun isAvailable(): Boolean = losingMs < System.currentTimeMillis()
+        val validated: Boolean get() = Build.VERSION.SDK_INT < 23 ||
+            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        val suspended: Boolean get() = Build.VERSION.SDK_INT >= 28 &&
+            capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED) == false
+
+        fun priority(): Int = ProxyTrafficNetwork.priority(capabilities) +
+            (if (losingMs > SystemClock.elapsedRealtime() || suspended) 200 else 0) +
+            (if (validated) 0 else 100)
     }
 
     private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
 
-    @Volatile
-    private var curDnsList = emptyList<String>()
+    // A renewed lease or a newly validated uplink may have the very same DNS addresses.
+    private data class Uplink(
+        val network: Network,
+        val dns: List<InetAddress>,
+        val addresses: List<LinkAddress>,
+        val validated: Boolean,
+        val suspended: Boolean,
+        val type: Int,
+    )
+    private var current: Uplink? = null
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (!observing) return
-            Log.i("NetworkObserve onAvailable network=$network")
-            networkInfos[network] = NetworkInfo(
-                dnsList = connectivity.getLinkProperties(network)?.dnsServers ?: emptyList(),
-                capabilities = connectivity.getNetworkCapabilities(network),
-            )
-            networks.trySend(notifyDnsChange())
+            // Since Android 8 the framework supplies both snapshots in the following callbacks.
+            val info = NetworkInfo()
+            if (Build.VERSION.SDK_INT < 26) {
+                info.link = runCatching { connectivity.getLinkProperties(network) }.getOrNull()
+                info.capabilities = runCatching { connectivity.getNetworkCapabilities(network) }.getOrNull()
+            }
+            networkInfos[network] = info
+            updateUplink()
         }
 
         override fun onLosing(network: Network, maxMsToLive: Int) {
             if (!observing) return
-            Log.i("NetworkObserve onLosing network=$network")
-            networkInfos[network]?.losingMs = System.currentTimeMillis() + maxMsToLive
-            networks.trySend(notifyDnsChange())
+            networkInfos[network]?.losingMs = SystemClock.elapsedRealtime() + maxMsToLive
+            updateUplink()
         }
 
         override fun onLost(network: Network) {
             if (!observing) return
-            Log.i("NetworkObserve onLost network=$network")
             networkInfos.remove(network)
-            networks.trySend(notifyDnsChange())
+            updateUplink()
         }
 
         override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
             if (!observing) return
-            Log.i("NetworkObserve onLinkPropertiesChanged network=$network $linkProperties")
-            networkInfos[network]?.dnsList = linkProperties.dnsServers
-            networks.trySend(notifyDnsChange())
+            networkInfos[network]?.link = linkProperties
+            updateUplink()
         }
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             if (!observing) return
             networkInfos[network]?.capabilities = capabilities
-            networks.trySend(notifyDnsChange())
+            updateUplink()
         }
 
         override fun onUnavailable() {
             if (!observing) return
-            Log.i("NetworkObserve onUnavailable")
             networkInfos.clear()
-            networks.trySend(notifyDnsChange())
+            updateUplink()
         }
     }
 
@@ -110,36 +125,28 @@ class NetworkObserveModule(service: Service) : Module<Network?>(service) {
         return false
     }
 
-    private fun networkToInt(entry: Map.Entry<Network, NetworkInfo>): Int {
-        return ProxyTrafficNetwork.priority(capabilities(entry)) + (if (entry.value.isAvailable()) 0 else 10)
-    }
-
-    private fun capabilities(entry: Map.Entry<Network, NetworkInfo>) =
-        entry.value.capabilities ?: connectivity.getNetworkCapabilities(entry.key)
-
     @Synchronized
-    private fun notifyDnsChange(): Network? {
-        if (!observing) return null
+    private fun updateUplink() {
+        if (!observing) return
         val selected = networkInfos.asSequence()
-            .filter { ProxyTrafficNetwork.isUnderlying(capabilities(it)) }
-            .minByOrNull { networkToInt(it) }
-        Clash.setTrafficNetwork(ProxyTrafficNetwork.typeOf(selected?.let { capabilities(it) }))
-        val dnsList = (selected?.value?.dnsList
-            ?: emptyList()).map { x -> x.asSocketAddressText(53) }
-        val prevDnsList = curDnsList
-        if (prevDnsList != dnsList) {
-            Log.i("notifyDnsChange $prevDnsList -> $dnsList")
-            curDnsList = dnsList
-            Clash.notifyDnsChanged(dnsList)
+            .filter { ProxyTrafficNetwork.isUnderlying(it.value.capabilities) }
+            .minByOrNull { it.value.priority() }
+        val next = selected?.let { (network, info) ->
+            val link = info.link
+            Uplink(network, link?.dnsServers.orEmpty(), link?.linkAddresses.orEmpty(),
+                info.validated, info.suspended, ProxyTrafficNetwork.typeOf(info.capabilities))
         }
-        return selected?.key
+        if (current == next) return
+        current = next
+        Clash.setTrafficNetwork(next?.type ?: Clash.TRAFFIC_NETWORK_OTHER)
+        Clash.notifyDnsChanged(next?.dns.orEmpty().map { it.asSocketAddressText(53) })
+        networks.trySend(next?.network)
     }
 
     override suspend fun run() {
         observing = true
-        register()
-
         try {
+            while (!register()) delay(10_000)
             for (network in networks) enqueueEvent(network)
         } finally {
             synchronized(this) { observing = false }

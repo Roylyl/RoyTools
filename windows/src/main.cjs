@@ -1,11 +1,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {execFile} = require('node:child_process');
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerMonitor, protocol, session, shell, Tray } = require('electron');
 const {createMusic} = require('./music.cjs');
 const {createProxy} = require('./proxy.cjs');
+const {subscriptionTransport}=require('./subscription-transport.cjs');
 const {musicNetwork} = require('./music-network.cjs');
 const {createDesktop, checkRelease, repository} = require('./desktop.cjs');
+const {createWindow,preferences,restorePage,networkRate}=require('./winui.cjs');
 const {SystemMedia} = require('./system-media.cjs');
 
 app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling');
@@ -17,24 +19,59 @@ const root = path.resolve(__dirname, '../..');
 const home = 'royapp://ui/index.html';
 const silent = process.argv.includes('--proxy-at-login');
 let win, tray, music, proxy, nativeMedia, diagnostics, quitting = false, shuttingDown, uiReady = false;
-let media = {}, lastTrayKey, lastIcon;
+let media = {}, lastTrayKey, lastIcon, trayState='未连接', lastTip, speed={up:'—',down:'—'};
 const pendingCommands = [];
-let shareProcess;
-
-function colors() {
-  return nativeTheme.shouldUseDarkColors ? {color:'#1d212b',symbolColor:'#eceef3'} : {color:'#f5f6f8',symbolColor:'#25272c'};
+let shareProcess, view, settings, owner, legacy, queue={}, visible=false;
+function openNative() {
+  if(view || quitting || !uiReady)return;
+  owner=null;
+  view=createWindow({
+    invoke:invokeWindow,log:reason=>diagnostics.log('app',reason),
+    onExit:code=>{
+      view=null;visible=false;
+      if(!quitting&&!shuttingDown){
+        diagnostics.log('app','WinUI窗口异常退出 '+code);
+        if(!owner)dialog.showErrorBox('无法打开RoyTools','请检查WinUI组件。可从托盘重新打开窗口。');
+      }
+    }
+  });
+}
+async function invokeWindow(channel,action,payload){
+  if(channel==='window'){
+    if(action==='init'){
+      owner=payload.handle;
+      const [catalog,state]=await Promise.all([music.invoke('catalog'),music.invoke('state')]);
+      const prefs=settings.read(legacy);
+      prefs.route=restorePage(prefs.route,catalog,proxy.state(),media);
+      return {prefs,catalog,music:state,proxy:proxy.state(),media,queue,speed,version:app.getVersion(),login:loginEnabled(),visible};
+    }
+    if(action==='hide'){visible=false;return;}
+    if(action==='save')return settings.write(payload);
+  }
+  if(channel==='player'){command({action,value:payload});return;}
+  if(channel==='music'){
+    const result=await music.invoke(action,payload);
+    if(action==='refresh')command('catalog');
+    return result;
+  }
+  if(channel==='proxy')return proxyAction(action,payload);
+  if(channel==='desktop')return desktop(action,payload);
+  throw Error('未知界面操作');
 }
 function send(channel, data) {
   if (win && !win.isDestroyed()) win.webContents.send('roy:' + channel, data);
 }
 function showWindow() {
-  if (!win || win.isDestroyed()) return;
-  win.setSkipTaskbar(false);
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  visible=true;
+  openNative();
+  view?.send('show');
 }
 function command(action) {
+  if (action==='favorites'||action==='proxy'||(action==='togglePlayback'&&!media.id)) {
+    const route=action==='favorites'?'music/favorites':action==='proxy'?'proxy':'music';
+    if(!uiReady)pendingCommands.push(action);else view?.send('navigate',route);
+    return;
+  }
   if (!uiReady) pendingCommands.push(action);
   else send('command', action);
 }
@@ -56,25 +93,37 @@ function trusted(channel, fn) {
     return fn(...args);
   });
 }
+function refreshTip() {
+  if(!tray||quitting||tray.isDestroyed())return;
+  const text='RoyTools · '+trayState+'\n全机上传 '+speed.up+'  下载 '+speed.down;
+  if(text!==lastTip){tray.setToolTip(text);lastTip=text;}
+}
+function updateSpeed(sample) {
+  const up=networkRate(sample?.up),down=networkRate(sample?.down);
+  if(speed.up===up&&speed.down===down)return;
+  speed={up,down};
+  view?.send('speed',speed);
+  refreshTip();
+}
 function refreshTray() {
   if (!tray || !proxy) return;
   const s = proxy.state();
   const icon = s.activeTakeover || 'off';
-  const key = [icon,s.status,s.recoveryPending,!!s.profileId,!!media.id,!!media.playing,!!media.preparing].join('/');
+  const key = [icon,s.status,s.reconnecting,s.waitingForNetwork,s.recoveryPending,!!s.profileId,!!media.id,!!media.playing,!!media.preparing].join('/');
   if (lastTrayKey === key) return;
   lastTrayKey = key;
   if (lastIcon !== icon) {
     const image = trayIcon(icon);
     tray.setImage(image.resize({width:32,height:32}));
-    if (win && !win.isDestroyed()) win.setIcon(image);
+    view?.send('icon',icon);
     lastIcon = icon;
   }
-  const label=s.recoveryPending?'网络恢复待完成':s.status==='error'?'代理出错':icon==='tun'?'TUN':icon==='system'?'系统代理':'未连接';
-  tray.setToolTip('RoyTools · ' + label);
+  trayState=s.reconnecting?'正在重新连接':s.waitingForNetwork?'等待网络恢复':s.recoveryPending?'网络恢复待完成':s.status==='error'?'代理出错':icon==='tun'?'TUN':icon==='system'?'系统代理':'未连接';
+  refreshTip();
   const menu = Menu.buildFromTemplate([
-    {label:s.connected?'关闭代理':'启动代理',enabled:!['stopping','starting'].includes(s.status),click:()=>{
+    {label:(s.connected||s.reconnecting)?'关闭代理':'启动代理',enabled:!['stopping','starting'].includes(s.status),click:()=>{
       if(!s.profileId&&!s.connected){showWindow();command('proxy');return;}
-      proxy.invoke(s.connected?'stop':'start').catch(error=>{diagnostics.log('proxy',error.message);showWindow();command('proxy');});
+      proxy.invoke((s.connected||s.reconnecting)?'stop':'start').catch(error=>{diagnostics.log('proxy',error.message);showWindow();command('proxy');});
     }},
     {label:media.preparing?'取消准备播放':media.playing?'暂停':'播放',click:()=>{
       if(!media.id)showWindow();
@@ -99,6 +148,7 @@ function setMedia(next) {
   const previous = media;
   media = next && typeof next.id === 'string' ? next : {};
   refreshTray();
+  view?.send('media',media);
   if (!media.id) { nativeMedia?.clear(); return; }
   const changed = media.id !== previous.id;
   if (changed || media.playing !== previous.playing || media.preparing !== previous.preparing ||
@@ -115,8 +165,6 @@ function setMediaCover(id,png) {
 }
 async function desktop(action, value) {
   switch (action) {
-    case 'ready': uiReady=true; for (const entry of pendingCommands.splice(0)) command(entry); return;
-    case 'version': return app.getVersion();
     case 'theme': if (['system','light','dark'].includes(value)) nativeTheme.themeSource=value; return;
     case 'login': return loginEnabled();
     case 'setLogin': {
@@ -126,12 +174,11 @@ async function desktop(action, value) {
       if (enabled!==!!value) throw Error('系统未允许更改登录启动项');
       return enabled;
     }
-    case 'copy': clipboard.writeText(String(value)); return;
     case 'shareTrack': {
       if (shareProcess) return;
       const url = await music.invoke('share', {id:value});
       if (shareProcess) return;
-      const owner = win.getNativeWindowHandle().readBigUInt64LE().toString();
+      if(!owner)throw Error('请先打开播放窗口');
       return new Promise((resolve, reject) => {
         shareProcess = execFile(path.resolve(__dirname, '../build/native/RoyTools.Share.exe'), [owner, url], {windowsHide:true}, (error, _stdout, stderr) => {
           shareProcess = null;
@@ -143,17 +190,7 @@ async function desktop(action, value) {
       });
     }
     case 'readLogs': return diagnostics.snapshot(value.module, value.revision);
-    case 'exportLogs': {
-      const data=diagnostics.read(value);
-      const result=await dialog.showSaveDialog(win,{defaultPath:'RoyTools-'+value+'-'+new Date().toISOString().slice(0,10)+'.txt',filters:[{name:'文本文件',extensions:['txt']}]});
-      if (!result.canceled) await fs.promises.writeFile(result.filePath,data);
-      return !result.canceled;
-    }
-    case 'clearLogs': {
-      const result=await dialog.showMessageBox(win,{type:'warning',buttons:['取消','清空'],defaultId:0,cancelId:0,message:'清空所有运行日志？',detail:'将清除音乐、代理和应用日志。'});
-      if (result.response===1) diagnostics.clear();
-      return result.response===1;
-    }
+    case 'clearLogs': diagnostics.clear();return true;
     case 'release': return checkRelease(app.getVersion(), (...args)=>session.defaultSession.fetch(...args));
     case 'openRelease': return shell.openExternal(typeof value==='string' && /^v?\d+\.\d+\.\d+$/i.test(value) ? repository+'/releases/tag/'+value : repository+'/releases');
     case 'openProject': return shell.openExternal(repository);
@@ -170,7 +207,7 @@ async function desktop(action, value) {
 async function proxyAction(action, payload={}) {
   if (action==='state') return proxy.state();
   if (action==='importFile' || action==='replaceFile') {
-    const picked=await dialog.showOpenDialog(win,{title:'选择代理配置',properties:['openFile'],filters:[{name:'Mihomo配置',extensions:['yaml','yml']}]});
+    const picked=await dialog.showOpenDialog({title:'选择代理配置',properties:['openFile'],filters:[{name:'配置与节点列表',extensions:['yaml','yml','json','txt','conf']}]});
     if (picked.canceled) return proxy.state();
     if (action==='replaceFile') return proxy.invoke('editProfile',{id:payload.id,path:picked.filePaths[0]});
     return proxy.invoke('importFile',{path:picked.filePaths[0]});
@@ -179,14 +216,13 @@ async function proxyAction(action, payload={}) {
   return proxy.invoke(action,payload);
 }
 function installPages() {
-  const kinds={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png'};
+  const kinds=new Map([['index.html','text/html'],['audio-session.js','text/javascript'],['music-player.js','text/javascript']]);
   protocol.handle('royapp',async request=>{
-    const url=new URL(request.url), name=url.pathname.slice(1), type=kinds[path.extname(name)];
-    if (url.hostname!=='ui' || !/^[\w.-]+$/.test(name) || !type) return new Response(null,{status:404});
+    const url=new URL(request.url), name=url.pathname.slice(1), type=kinds.get(name);
+    if (url.hostname!=='ui' || !type) return new Response(null,{status:404});
     try {
-      let data=await fs.promises.readFile(path.join(__dirname,'ui',name));
-      if (name==='index.html') data=data.toString('utf8').replace('<!--MUSIC-->',await fs.promises.readFile(path.join(__dirname,'ui/music.html'),'utf8'));
-      return new Response(data,{headers:{'Content-Type':type+(type.startsWith('text/')?'; charset=utf-8':'')}});
+      const data=await fs.promises.readFile(path.join(__dirname,'ui',name));
+      return new Response(data,{headers:{'Content-Type':type+'; charset=utf-8'}});
     } catch { return new Response(null,{status:404}); }
   });
   protocol.handle('roy-media', async request=>{
@@ -201,33 +237,45 @@ async function start() {
   Menu.setApplicationMenu(null);
   const userData=app.getPath('userData');
   diagnostics=createDesktop(userData);
+  settings=preferences(userData);
   const log=(module,message)=>diagnostics.log(module,message);
-  proxy=createProxy({userData,fetchImpl:(url,options)=>session.defaultSession.fetch(url,options),
-    log:(...args)=>log('proxy',args.at(-1)),onChange:s=>{send('proxy',s);refreshTray();}});
-  music=createMusic({userData,log:(...args)=>log('music',args.at(-1)),onChange:s=>send('music',s),
+  const subscriptionFetch=subscriptionTransport(session.fromPartition('roytools-subscriptions'));
+  proxy=createProxy({userData,subscriptionFetch,fetchImpl:(url,options)=>session.defaultSession.fetch(url,options),
+    log:(...args)=>log('proxy',args.at(-1)),onChange:s=>{view?.send('proxy',s);refreshTray();}});
+  music=createMusic({userData,log:(...args)=>log('music',args.at(-1)),onChange:s=>view?.send('music',s),
     fetchImpl:musicNetwork(session.fromPartition('roytools-music-network'),()=>proxy.musicProxy())});
   installPages();
   const bridge=path.resolve(__dirname,'../build/native/RoyTools.Media.exe');
   if (fs.existsSync(bridge)) nativeMedia=new SystemMedia(bridge, msg=>{
     if (msg.command==='seek') command({action:'seek',position:msg.ms/1000});
     else if (msg.command==='media') command(({1:'play',2:'pause',4:'next',5:'previous'})[msg.index]);
-  }, reason=>log('music',reason));
+  }, reason=>log('music',reason),{onSpeed:updateSpeed});
   else log('music','未构建Windows媒体控件，请运行npm start');
   const loginStart = silent && await desktop('login');
-  win=new BrowserWindow({width:1080,height:760,minWidth:680,minHeight:460,show:false,skipTaskbar:loginStart,
-    title:'RoyTools',icon:path.join(root,'RoyTools-icon.png'),backgroundColor:colors().color,titleBarStyle:'hidden',titleBarOverlay:{...colors(),height:40},
-    webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
+  visible=!loginStart||visible;
+  powerMonitor.on('resume',()=>proxy.resume());
+  // This renderer never owns visible UI. It retains the original media session
+  // and origin for the existing local playback queue and audio range protocol.
+  win=new BrowserWindow({show:false,skipTaskbar:true,focusable:false,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,
+      autoplayPolicy:'no-user-gesture-required',backgroundThrottling:false}});
   win.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   win.webContents.on('will-navigate',event=>event.preventDefault());
   win.webContents.on('render-process-gone',()=>{uiReady=false;setMedia({});if(!quitting)win.reload();});
-  win.on('close',event=>{if(!quitting){event.preventDefault();win.hide();win.setSkipTaskbar(true);}});
-  nativeTheme.on('updated',()=>{if (!win.isDestroyed()) win.setTitleBarOverlay(colors());});
   trusted('music',(action,payload)=>music.invoke(action,payload));
-  trusted('proxy',proxyAction);trusted('desktop',desktop);trusted('media',setMedia);trusted('mediaCover',setMediaCover);
+  trusted('media',setMedia);trusted('mediaCover',setMediaCover);
+  trusted('network',()=>proxy.resume(true));
+  trusted('notice',text=>view?.send('notice',text));
+  trusted('session',state=>{queue=state;view?.send('queue',queue);});
+  trusted('ready',prefs=>{
+    legacy=prefs;
+    uiReady=true;
+    if(visible)openNative();
+    for (const entry of pendingCommands.splice(0)) command(entry);
+  });
   trusted('log',(module,text)=>log(module,text));
   tray=new Tray(trayIcon('off').resize({width:32,height:32}));refreshTray();
   tray.on('click',()=>tray.popUpContextMenu());
-  win.once('ready-to-show',()=>{if(!loginStart)showWindow();});
   await win.loadURL(home);
   log('app',loginStart?'以登录项启动':'应用启动');
   if(loginStart && proxy.state().profileId) proxy.invoke('start').catch(error=>log('proxy',error.message));
@@ -244,7 +292,9 @@ else {
       try {
         await proxy.stop();
         if (uiReady && !win.isDestroyed()) await win.webContents.executeJavaScript('window.dispatchEvent(new Event("pagehide"))').catch(()=>{});
+        await settings?.flush().catch(()=>{});
         await music?.close();
+        view?.close();
         nativeMedia?.close();
         shareProcess?.kill();
         diagnostics.log('app','从托盘退出');

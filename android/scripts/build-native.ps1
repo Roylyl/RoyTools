@@ -4,17 +4,16 @@
 .EXAMPLE
 .\android\scripts\build-native.ps1 -GoRoot "$env:LOCALAPPDATA\RoyToolsBuild\go" -AndroidSdk "$env:LOCALAPPDATA\Android\Sdk" -Api 24
 .NOTES
-需要已应用Android pidfd兼容补丁的MetaCubeX Go工具链和NDK29.0.14206865。
-Go1.26.10的src/os/pidfd_linux.go中，pidfdWorks开头必须有：
-    if runtime.GOOS == "android" { return false }
-本脚本只检查该补丁，不修改Go工具链。arm64构建不需要旧32位补丁。
+Gradle调用-BuildOnly时只写入build目录。需要Go1.26和NDK29.0.14206865。
+通过Go overlay应用Android pidfd兼容分支，不修改Go工具链。
 #>
 [CmdletBinding()]
 param(
+    [switch]$BuildOnly,
     [string]$GoRoot = (Join-Path $env:LOCALAPPDATA 'RoyToolsBuild\go'),
     [string]$AndroidSdk = (Join-Path $env:LOCALAPPDATA 'Android\Sdk'),
     [ValidateRange(21, 99)][int]$Api = 24,
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.3.3',
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version = '2.3.4',
     [ValidatePattern('^\d{8}$')][string]$BuildDate = (Get-Date -Format 'yyyyMMdd')
 )
 
@@ -24,11 +23,13 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $GoRoot = (Resolve-Path -LiteralPath $GoRoot).Path
 $AndroidSdk = (Resolve-Path -LiteralPath $AndroidSdk).Path
 $ndkRoot = Join-Path $AndroidSdk 'ndk\29.0.14206865'
-$llvmRoot = Join-Path $ndkRoot 'toolchains\llvm\prebuilt\windows-x86_64'
-$clang = Join-Path $llvmRoot 'bin\clang.exe'
-$clangCxx = Join-Path $llvmRoot 'bin\clang++.exe'
+$hostTag = if ($IsWindows) { 'windows-x86_64' } elseif ($IsMacOS) { 'darwin-x86_64' } else { 'linux-x86_64' }
+$exe = if ($IsWindows) { '.exe' } else { '' }
+$llvmRoot = Join-Path $ndkRoot "toolchains/llvm/prebuilt/$hostTag"
+$clang = Join-Path $llvmRoot "bin/clang$exe"
+$clangCxx = Join-Path $llvmRoot "bin/clang++$exe"
 $sysroot = Join-Path $llvmRoot 'sysroot'
-$go = Join-Path $GoRoot 'bin\go.exe'
+$go = Join-Path $GoRoot "bin/go$exe"
 $moduleDir = Join-Path $repoRoot 'core\src\foss\golang'
 $nativeDir = Join-Path $repoRoot 'core\src\main\golang\native'
 $cppDir = Join-Path $repoRoot 'core\src\main\cpp'
@@ -54,9 +55,20 @@ if ($goMod -notmatch '(?m)^replace\s+cfa\s*=>\s*\.\./\.\./main/golang\s*$') {
     throw 'foss模块需要replace cfa => ../../main/golang，请先恢复源码中的本地模块映射。'
 }
 $pidfdFile = Join-Path $GoRoot 'src\os\pidfd_linux.go'
-if (-not (Test-Path -LiteralPath $pidfdFile -PathType Leaf) -or
-    [IO.File]::ReadAllText($pidfdFile) -notmatch 'func\s+pidfdWorks\(\)\s+bool\s*\{\s*if\s+runtime\.GOOS\s*==\s*"android"\s*\{\s*return\s+false') {
-    throw 'Go工具链缺少Android pidfd兼容补丁，请按脚本开头说明使用专用已补丁工具链。'
+$pidfdSource = [IO.File]::ReadAllText($pidfdFile)
+$overlayArgs = @()
+if ($pidfdSource -notmatch 'func\s+pidfdWorks\(\)\s+bool\s*\{\s*if\s+runtime\.GOOS\s*==\s*"android"\s*\{\s*return\s+false') {
+    $marker = 'func pidfdWorks() bool {'
+    if (-not $pidfdSource.Contains($marker) -or -not $pidfdSource.Contains('"runtime"')) {
+        throw '当前工具链不支持Android兼容补丁，请使用Go1.26。'
+    }
+    New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
+    $patched = Join-Path $outputDir 'pidfd_linux.go'
+    $overlay = Join-Path $outputDir 'android-overlay.json'
+    $source = $pidfdSource.Replace($marker, $marker + [Environment]::NewLine + '    if runtime.GOOS == "android" { return false }')
+    [IO.File]::WriteAllText($patched, $source)
+    [IO.File]::WriteAllText($overlay, (@{Replace=@{$pidfdFile=$patched}} | ConvertTo-Json))
+    $overlayArgs = @("-overlay=$overlay")
 }
 
 $environmentNames = @(
@@ -78,7 +90,7 @@ try {
     $clangCxxForGo = $clangCxx.Replace('\', '/')
     $env:CC = '"{0}" --target={1}' -f $clangForGo, $target
     $env:CXX = '"{0}" --target={1}' -f $clangCxxForGo, $target
-    $env:AR = Join-Path $llvmRoot 'bin\llvm-ar.exe'
+    $env:AR = Join-Path $llvmRoot "bin/llvm-ar$exe"
     $sourceMap = '-ffile-prefix-map={0}=.' -f $repoRoot.Replace('\', '/')
     $env:CGO_CFLAGS = '-O3 -fPIC "{0}"' -f $sourceMap
     $env:CGO_CXXFLAGS = $env:CGO_CFLAGS
@@ -87,7 +99,7 @@ try {
     $env:GOTOOLCHAIN = 'local'
     $env:GOWORK = 'off'
     $env:GOFLAGS = ''
-    $env:PATH = (Join-Path $GoRoot 'bin') + ';' + (Join-Path $llvmRoot 'bin') + ';' + $env:PATH
+    $env:PATH = @((Join-Path $GoRoot 'bin'), (Join-Path $llvmRoot 'bin'), $env:PATH) -join [IO.Path]::PathSeparator
 
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
     $versionHeader = Join-Path $outputDir 'version.h'
@@ -105,7 +117,7 @@ try {
     Push-Location -LiteralPath $moduleDir
     $locationPushed = $true
     Write-Host '正在构建arm64-v8a/libclash.so……'
-    & $go build -tags 'foss,with_gvisor,cmfa' -trimpath -buildvcs=false -buildmode=c-shared `
+    & $go build @overlayArgs -tags 'foss,with_gvisor,cmfa' -trimpath -buildvcs=false -buildmode=c-shared `
         -ldflags '-s -w -linkmode=external -extldflags=-Wl,-soname,libclash.so,-z,max-page-size=16384' `
         -o (Join-Path $outputDir 'libclash.so') 'cfa/native'
     if ($LASTEXITCODE -ne 0) { throw 'libclash.so构建失败，预编译库未更新。' }
@@ -123,6 +135,15 @@ try {
     )
     & $clang @bridgeArguments
     if ($LASTEXITCODE -ne 0) { throw 'libbridge.so构建失败，预编译库未更新。' }
+
+    if ($BuildOnly) {
+        $stage = Join-Path $repoRoot 'core/build/native/jni/arm64-v8a'
+        New-Item -ItemType Directory -Path $stage -Force | Out-Null
+        foreach ($library in @('libclash.so','libbridge.so')) {
+            Copy-Item -LiteralPath (Join-Path $outputDir $library) -Destination (Join-Path $stage $library) -Force
+        }
+        return
+    }
 
     # Stage both copies before replacing either library; retain a rollback copy of old files.
     New-Item -ItemType Directory -Path $prebuiltDir -Force | Out-Null

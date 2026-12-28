@@ -87,15 +87,28 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
 	}
 
 	client := http.Client{Transport: transport}
+	if opt.subscriptionRedirects {
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) > 5 || req.URL.User != nil || (req.URL.Scheme != "https" && (req.URL.Scheme != "http" || via[len(via)-1].URL.Scheme == "https")) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+	}
 	return client.Do(req)
 }
 
 type Option func(opt *option)
 
 type option struct {
-	specialProxy string
-	dialer       C.Dialer
-	caOption     ca.Option
+	subscriptionRedirects bool
+	specialProxy          string
+	dialer                C.Dialer
+	caOption              ca.Option
+}
+
+func WithSubscriptionRedirects() Option {
+	return func(opt *option) { opt.subscriptionRedirects = true }
 }
 
 func WithSpecialProxy(name string) Option {

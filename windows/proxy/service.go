@@ -95,6 +95,17 @@ func serviceState() string {
 	return "installed"
 }
 
+func requireTunnelService() error {
+	switch serviceState() {
+	case "installed":
+		return errors.New("RoyTools代理服务已停止，请在设置中选择「授权或修复」")
+	case "ready":
+		return nil
+	default:
+		return errors.New("无法使用RoyTools代理服务，请在设置中授权或修复")
+	}
+}
+
 func connectTunnel(port int) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -107,6 +118,30 @@ func connectTunnel(port int) (net.Conn, error) {
 		return nil, err
 	}
 	return conn, nil
+}
+
+func (e *engine) checkTunnel() error {
+	e.bridge.SetDeadline(time.Now().Add(2 * time.Second))
+	defer e.bridge.SetDeadline(time.Time{})
+	// Commands share a line-oriented pipe. After a read timeout, consume
+	// the delayed reply before sending another status request.
+	if !e.probePending {
+		if _, err := fmt.Fprintln(e.bridge, "status"); err != nil {
+			return errTunnelLost
+		}
+		e.probePending = true
+	}
+	var reply string
+	_, err := fmt.Fscanln(e.bridge, &reply)
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		return errProbeFailed
+	}
+	e.probePending = false
+	if err != nil || reply != "ready" {
+		return errTunnelLost
+	}
+	return nil
 }
 
 func requestTunnel(conn net.Conn, port int) error {
@@ -293,10 +328,13 @@ func (s *tunService) session(conn net.Conn) {
 			}
 			break
 		}
+		// Windows can publish a transient adapter-down state on wake. The
+		// client confirms persistent failure before releasing the session.
+		reply := "ready"
 		if !adapterIsUp() {
-			break
+			reply = "pending"
 		}
-		if _, err := fmt.Fprintln(conn, "ready"); err != nil {
+		if _, err := fmt.Fprintln(conn, reply); err != nil {
 			break
 		}
 	}

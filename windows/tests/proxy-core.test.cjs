@@ -5,7 +5,13 @@ const path=require('node:path');
 const os=require('node:os');
 const http=require('node:http');
 const {once}=require('node:events');
-const {ProxyCore,executable}=require('../src/proxy-rpc.cjs');
+const {ProxyCore:BaseCore,executable:bundled}=require('../src/proxy-rpc.cjs');
+const executable=process.env.ROYTOOLS_TEST_CORE||bundled;
+class ProxyCore extends BaseCore {
+ constructor(home,onExit){super(home,onExit,executable);}
+ call(...args){return super.call(...args);}
+}
+const isolated={Core:ProxyCore,runCore:async()=>({stdout:''})};
 const {rulesStore}=require('../src/proxy-rules.cjs');
 const {createProxy}=require('../src/proxy.cjs');
 const fixture=path.join(__dirname,'../fixtures/direct.yaml');
@@ -14,7 +20,7 @@ const direct=fs.readFileSync(fixture,'utf8');
 test('断开时导入与模式记忆、内置规则与导入校验',async t=>{
  const userData=fs.mkdtempSync(path.join(os.tmpdir(),'roytools-profile-'));
  t.after(()=>fs.rmSync(userData,{recursive:true,force:true}));
- const p=createProxy({userData});assert.equal(p.state().connected,false);
+ const p=createProxy({...isolated,userData});assert.equal(p.state().connected,false);
  const imported=await p.invoke('importFile',{path:fixture});assert.equal(imported.profiles.length,1);
  assert.equal(imported.profiles[0].name,'direct');
  const replacement=path.join(userData,'replacement.yaml');
@@ -22,7 +28,7 @@ test('断开时导入与模式记忆、内置规则与导入校验',async t=>{
  assert.equal(JSON.parse(fs.readFileSync(path.join(userData,'proxy','preferences.json'))).profiles[0].body,fs.readFileSync(replacement,'utf8'));
  await p.invoke('setMode',{mode:'ai'});await p.invoke('setTakeover',{takeover:'tun'});
  await p.invoke('setLan',{enabled:true,port:7878});
- const restored=createProxy({userData});assert.equal(restored.state().mode,'ai');assert.equal(restored.state().takeover,'tun');
+ const restored=createProxy({...isolated,userData});assert.equal(restored.state().mode,'ai');assert.equal(restored.state().takeover,'tun');
  assert.equal(restored.state().lan.port,7878);assert.equal(restored.state().connected,false);
  await p.invoke('removeProfile',{id:imported.profileId});assert.equal(p.state().profileId,'');
 });
@@ -74,12 +80,13 @@ test('默认模式仅提供订阅GLOBAL的可选出口，单组测速限于该�
 
 test('在应用中选择及恢复服务商出口后，其他分流模式记住独立的备用出口',async t=>{
  const userData=fs.mkdtempSync(path.join(os.tmpdir(),'roytools-exits-'));
- const call=ProxyCore.prototype.call;
+ const call=ProxyCore.prototype.call;let starts=0;
  // Exercise the normal UI actions against Mihomo without changing Windows networking.
  t.mock.method(ProxyCore.prototype,'call',function(op,data,timeout){
+   if(op==='start')starts++;
    return call.call(this,op,op==='start'?{...data,takeover:'fixture'}:data,timeout);
  });
- const proxy=createProxy({userData});
+ const proxy=createProxy({...isolated,userData});
  t.after(async()=>{await proxy.stop();fs.rmSync(userData,{recursive:true,force:true});});
  const file=path.join(userData,'provider.yaml');
  fs.writeFileSync(file,'proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: 12345}\n  - {name: B, type: http, server: 127.0.0.1, port: 12346}\nproxy-groups:\n  - {name: Exit, type: select, proxies: [A,B]}\n  - {name: GLOBAL, type: select, proxies: [DIRECT, Exit]}\nrules:\n  - MATCH,Exit\n');
@@ -92,6 +99,7 @@ test('在应用中选择及恢复服务商出口后，其他分流模式记住�
  assert.equal((await proxy.invoke('setMode',{mode:'default'})).selectedGroup,'Exit');
  const restored=await proxy.invoke('restoreDefaults');
  assert.deepEqual(restored.selections,{});
+ assert.equal(starts,1);assert.equal(restored.connected,true);
  assert.equal(restored.groups.find(g=>g.name==='Exit').current,'A');
  await proxy.invoke('setMode',{mode:'direct'});
  await assert.rejects(proxy.invoke('setExit',{group:'B'}),/直连模式/);

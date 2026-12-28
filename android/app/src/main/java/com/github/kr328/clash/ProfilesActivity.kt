@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.activity.result.contract.ActivityResultContracts
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setUUID
+import com.github.kr328.clash.core.model.SubscriptionInput
 import com.github.kr328.clash.design.ProfilesDesign
 import com.github.kr328.clash.design.dialog.requestModelTextInput
 import com.github.kr328.clash.design.dialog.withModelProgressBar
@@ -60,7 +61,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
             }
         }
 
-        fun mutate(key: String, block: suspend () -> Unit) {
+        fun mutate(key: String, count: Int = 1, block: suspend () -> Unit) {
             val bulk = key == "update-all"
             val repeated = if (key.startsWith("active:")) pending.lastOrNull() == key else key in pending
             if (repeated) return
@@ -76,7 +77,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                     // Mutex preserves submission order without making navigation wait.
                     writes.withLock {
                         withTimeout(when (key) {
-                            "import" -> 120_000L
+                            "import" -> 120_000L * count
                             "update-all" -> 30_000L
                             else -> 10_000L
                         }) { block() }
@@ -115,19 +116,26 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
                         val uri = startActivityForResult(ActivityResultContracts.GetContent(), "*/*")
                             ?: return@launch
                         val name = documentProfileName(uri) ?: getString(R.string.proxy_profiles_local_file)
-                        mutate("import") { importProfile(Profile.Type.File, name, file = uri) }
+                        mutate("import") { importProfiles(listOf(Import(name, file = uri))) }
                     } else {
                         val source = requestModelTextInput(
                             initial = "",
                             title = getText(R.string.proxy_profiles_import_subscription),
-                            hint = getText(R.string.proxy_profiles_subscription_url),
-                            error = getText(R.string.accept_http_content),
-                            validator = { parseSubscription(it) != null }
+                            hint = getText(R.string.proxy_profiles_import_hint),
+                            error = getText(R.string.proxy_profiles_import_error),
+                            validator = { it.isNotBlank() },
+                            multiline = true
                         ).trim()
-                        val uri = parseSubscription(source) ?: return@launch
-                        val name = uri.getQueryParameter("name")?.trim()?.takeIf(String::isNotEmpty)
-                            ?: uri.host.orEmpty()
-                        mutate("import") { importProfile(Profile.Type.Url, name, source = source) }
+                        if (source.isEmpty()) return@launch
+                        val items = try {
+                            withContext(Dispatchers.Default) {
+                                SubscriptionInput.parse(source).map { Import(it.name, it.url, it.content) }
+                            }
+                        } catch (e: IllegalArgumentException) {
+                            panel.showToast(e.message ?: getString(R.string.proxy_profiles_import_error), ToastDuration.Long)
+                            return@launch
+                        }
+                        mutate("import", items.size) { importProfiles(items) }
                     }
                 } catch (error: CancellationException) {
                     throw error
@@ -175,12 +183,7 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         }
     }
 
-    private fun parseSubscription(input: String): Uri? {
-        val uri = Uri.parse(input.trim())
-        return uri.takeIf {
-            it.scheme.equals("https", ignoreCase = true) || it.scheme.equals("http", ignoreCase = true)
-        }?.takeIf { !it.host.isNullOrBlank() }
-    }
+    private class Import(val name: String, val url: String? = null, val text: String? = null, val file: Uri? = null)
 
     private suspend fun documentProfileName(uri: Uri): String? = withContext(Dispatchers.IO) {
         try {
@@ -199,26 +202,54 @@ class ProfilesActivity : BaseActivity<ProfilesDesign>() {
         }
     }
 
-    private suspend fun importProfile(type: Profile.Type, name: String, source: String = "", file: Uri? = null) {
+    private suspend fun importProfiles(items: List<Import>) {
+        var success = 0
+        var first: UUID? = null
+        var activationFailed = false
         withModelProgressBar {
-            configure {
-                text = getString(R.string.proxy_profiles_processing)
-                isIndeterminate = true
-            }
-            val draft = writeProfile { create(type, name, source) }
-            var imported = false
-            try {
-                if (file != null) FilesClient(this@ProfilesActivity).copyDocument("$draft/config.yaml", file)
-                writeProfile {
-                    commit(draft)
-                    imported = true
-                    queryByUUID(draft)?.let { setActive(it) }
+            val files = FilesClient(this@ProfilesActivity)
+            items.forEachIndexed { index, item ->
+                configure {
+                    text = getString(R.string.proxy_profiles_processing) +
+                        if (items.size > 1) "（${index + 1}/${items.size}）" else ""
+                    isIndeterminate = true
                 }
-            } finally {
-                if (!imported) withContext(NonCancellable) {
-                    runCatching { writeProfile { release(draft) } }
+                try {
+                    val type = if (item.url == null) Profile.Type.File else Profile.Type.Url
+                    val draft = writeProfile { create(type, item.name, item.url.orEmpty()) }
+                    var committed = false
+                    try {
+                        item.file?.let { files.copyDocument("$draft/config.yaml", it) }
+                        item.text?.let { files.writeConfiguration("$draft/config.yaml", it) }
+                        writeProfile { commit(draft) }
+                        committed = true
+                        if (first == null) first = draft
+                        success++
+                    } finally {
+                        if (!committed) withContext(NonCancellable) {
+                            runCatching { writeProfile { release(draft) } }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Continue with independent subscriptions. Do not expose server errors containing signed URLs.
                 }
             }
+            // Activate once after all imports, never cycle the runtime through every link.
+            first?.let { id ->
+                try {
+                    writeProfile { setActive(checkNotNull(queryByUUID(id))) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) { activationFailed = true }
+            }
+        }
+        if (activityStarted && (success == 0 || items.size > 1 || activationFailed)) {
+            var message = if (success == 0) getString(R.string.proxy_profiles_import_failed)
+                else getString(R.string.proxy_profiles_import_result, success, items.size - success)
+            if (activationFailed) message += "，请手动选择配置"
+            design?.showToast(message, ToastDuration.Long)
         }
     }
 

@@ -3,6 +3,7 @@ using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -22,10 +23,12 @@ sealed class ShareHost : Form
         public WindowOwner(IntPtr handle) { Handle = handle; }
     }
 
-    readonly Uri link;
+    const string TrackId = @"(?:[a-zA-Z0-9._~-]|%[0-9A-F]{2})+";
+    const string ShareUrl = @"\Ahttps://roylyl\.top/music/(?:share/" + TrackId + @"|\?track=" + TrackId + @"&full=1)\z";
+    readonly string link;
     DataTransferManager manager;
 
-    ShareHost(Uri link, IntPtr appWindow)
+    ShareHost(string link, IntPtr appWindow)
     {
         this.link = link;
         Text = "RoyTools";
@@ -60,7 +63,8 @@ sealed class ShareHost : Form
     {
         var data = args.Request.Data;
         data.Properties.Title = "RoyTools";
-        data.SetWebLink(link);
+        // Pass the exact ASCII URL. URI formatting can unescape non-ASCII track IDs.
+        data.SetText(link);
         data.ShareCompleted += delegate { Finish(); };
         data.ShareCanceled += delegate { Finish(); };
         data.Destroyed += delegate { Finish(); };
@@ -76,11 +80,10 @@ sealed class ShareHost : Form
     {
         try {
             long handle;
-            Uri link;
             if (args.Length != 2 || !long.TryParse(args[0], out handle) || handle == 0 ||
-                !Uri.TryCreate(args[1], UriKind.Absolute, out link) || link.Scheme != Uri.UriSchemeHttps) return 1;
+                !Regex.IsMatch(args[1], ShareUrl)) return 1;
             var parent = new WindowOwner(new IntPtr(handle));
-            using (var host = new ShareHost(link, parent.Handle)) {
+            using (var host = new ShareHost(args[1], parent.Handle)) {
                 host.Show(parent);
                 Application.Run(new ApplicationContext(host));
             }

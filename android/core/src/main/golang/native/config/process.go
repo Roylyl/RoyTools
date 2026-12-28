@@ -18,8 +18,6 @@ import (
 )
 
 var processors = []processor{
-	patchExternalController, // must before patchOverride, so we only apply ExternalController in Override settings
-	patchOverride,
 	patchGeneral,
 	patchProfile,
 	patchDns,
@@ -31,21 +29,19 @@ var processors = []processor{
 
 type processor func(cfg *config.RawConfig, profileDir string) error
 
-func patchOverride(cfg *config.RawConfig, _ string) error {
+func patchOverride(cfg *config.RawConfig, base *routingBase) error {
 	if err := json.NewDecoder(strings.NewReader(ReadOverride(OverrideSlotPersist))).Decode(cfg); err != nil {
 		log.Warnln("Apply persist override: %s", err.Error())
+	}
+	if base != nil {
+		base.mode, base.processMode = cfg.Mode, cfg.FindProcessMode
 	}
 	session := ReadOverride(OverrideSlotSession)
 	if err := json.NewDecoder(strings.NewReader(session)).Decode(cfg); err != nil {
 		log.Warnln("Apply session override: %s", err.Error())
 	}
 
-	var preset struct {
-		Mode      string                    `json:"mode"`
-		Preset    string                    `json:"roytools-preset"`
-		Rules     []string                  `json:"roytools-proxy-rules"`
-		Providers map[string]map[string]any `json:"roytools-proxy-rule-providers"`
-	}
+	var preset routingOverride
 	if err := json.Unmarshal([]byte(session), &preset); err != nil {
 		return fmt.Errorf("read session routing preset: %w", err)
 	}
@@ -159,7 +155,14 @@ func validConfig(cfg *config.RawConfig, _ string) error {
 	return nil
 }
 
-func process(cfg *config.RawConfig, profileDir string) error {
+func process(cfg *config.RawConfig, profileDir string, base *routingBase) error {
+	// Permit the external controller only when set through the app's overrides.
+	if err := patchExternalController(cfg, profileDir); err != nil {
+		return err
+	}
+	if err := patchOverride(cfg, base); err != nil {
+		return err
+	}
 	for _, p := range processors {
 		if err := p(cfg, profileDir); err != nil {
 			return err

@@ -18,14 +18,14 @@ class ProxyCore {
       let msg;try{msg=JSON.parse(line);}catch{return;}
       const task=this.pending.get(msg.id);if(!task)return;
       this.pending.delete(msg.id);
-      if(msg.error)task.reject(Error(msg.error));else task.resolve(msg.value);
+      if(msg.error)task.reject(Object.assign(Error(msg.error),{code:msg.code}));else task.resolve(msg.value);
     });
   }
   call(op,data={},ms=45000){
     if(this.dead) return Promise.reject(Error('代理核心已退出'));
     const id=++this.serial;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('代理操作超时'));},ms);
+      const timer=setTimeout(()=>{this.pending.delete(id);reject(Object.assign(Error('代理操作超时'),{code:'TIMEOUT'}));},ms);
       this.pending.set(id,{resolve:v=>{clearTimeout(timer);resolve(v);},reject:e=>{clearTimeout(timer);reject(e);}});
       this.child.stdin.write(JSON.stringify({id,op,...data})+'\n',err=>{
         if(err){const t=this.pending.get(id);this.pending.delete(id);t?.reject(Error('核心通信中断'));}

@@ -130,7 +130,39 @@
 
                 <data android:scheme="clash"/>
                 <data android:scheme="clashmeta"/>
+                <data android:scheme="clash-verge"/>
+                <data android:scheme="clash-verge-rev"/>
+                <data android:scheme="clashmi"/>
+                <data android:scheme="mihomo"/>
+                <data android:scheme="flclash"/>
+                <data android:scheme="stash"/>
                 <data android:host="install-config"/>
+                <data android:host="install-sub"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sing-box"/>
+                <data android:scheme="v2rayng"/>
+                <data android:scheme="v2rayn"/>
+                <data android:scheme="hiddify"/>
+                <data android:scheme="v2raytun"/>
+                <data android:scheme="surge"/>
+                <data android:scheme="shadowrocket"/>
+                <data android:host="import-remote-profile"/>
+                <data android:host="import"/>
+                <data android:host="add-subscription"/>
+                <data android:host="addprofile"/>
+                <data android:host="add"/>
+                <data android:host="install-config"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sub"/>
+                <data android:scheme="ssconf"/>
             </intent-filter>
             <intent-filter>
                 <action android:name="com.github.metacubex.clash.meta.action.START_CLASH" />

@@ -30,6 +30,10 @@ func logDns(cfg *config.RawConfig) {
 }
 
 func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
+	return unmarshalAndPatch(profilePath, nil)
+}
+
+func unmarshalAndPatch(profilePath string, base *routingBase) (*config.RawConfig, error) {
 	configPath := P.Join(profilePath, "config.yaml")
 
 	configData, err := os.ReadFile(configPath)
@@ -42,7 +46,7 @@ func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
 		return nil, err
 	}
 
-	if err := process(rawConfig, profilePath); err != nil {
+	if err := process(rawConfig, profilePath, base); err != nil {
 		return nil, err
 	}
 
@@ -59,7 +63,10 @@ func Parse(rawConfig *config.RawConfig) (*config.Config, error) {
 }
 
 func Load(path string) error {
-	rawCfg, err := UnmarshalAndPatch(path)
+	routingLock.Lock()
+	defer routingLock.Unlock()
+	base := &routingBase{path: path}
+	rawCfg, err := unmarshalAndPatch(path, base)
 	if err != nil {
 		log.Errorln("Load %s: %s", path, err.Error())
 
@@ -77,6 +84,7 @@ func Load(path string) error {
 
 	// like hub.Parse()
 	hub.ApplyConfig(cfg)
+	activeRouting = base
 
 	app.ApplySubtitlePattern(rawCfg.ClashForAndroid.UiSubtitlePattern)
 
@@ -86,6 +94,9 @@ func Load(path string) error {
 }
 
 func LoadDefault() {
+	routingLock.Lock()
+	defer routingLock.Unlock()
+	activeRouting = nil
 	cfg, err := config.Parse([]byte{})
 	if err != nil {
 		panic(err.Error())

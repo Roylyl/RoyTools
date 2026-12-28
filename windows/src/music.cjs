@@ -187,6 +187,10 @@ function createMusic({userData, fetchImpl = fetch, log = () => {}, onChange = ()
       }
       case "share": return catalog.share(p.id);
       case "externalSource": return catalog.externalSource(p.id);
+      case "coverFile": {
+        const file=await store.get(descriptor(catalog.getTrack(p.id),"cover"),{interactive:true});
+        return file?.file || "";
+      }
       case "lyrics": {
         const file = await store.get(descriptor(catalog.getTrack(p.id),"lyrics"),{interactive:true});
         return file ? fs.readFile(file.file,"utf8") : "";

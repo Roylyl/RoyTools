@@ -145,18 +145,36 @@ func acquireWinInet(home string, port int) error {
 	}
 	return nil
 }
+func checkSystemProxy(port int) error {
+	active, err := readOptions()
+	if err != nil {
+		return errProbeFailed
+	}
+	if active.Flags&2 == 0 || active.Server != fmt.Sprintf("127.0.0.1:%d", port) {
+		return errProxyChanged
+	}
+	return nil
+}
+
+func readLease(home string) (lease, error) {
+	b, err := os.ReadFile(filepath.Join(home, "wininet-lease.json"))
+	if err != nil {
+		return lease{}, err
+	}
+	var l lease
+	if json.Unmarshal(b, &l) != nil || l.Applied.Server == "" {
+		return lease{}, errors.New("系统代理恢复记录无法读取")
+	}
+	return l, nil
+}
+
 func releaseWinInet(home string) error {
-	name := filepath.Join(home, "wininet-lease.json")
-	b, err := os.ReadFile(name)
+	l, err := readLease(home)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	var l lease
-	if json.Unmarshal(b, &l) != nil || l.Applied.Server == "" {
-		return errors.New("系统代理恢复记录无法读取")
 	}
 	current, err := readOptions()
 	if err != nil {
@@ -179,5 +197,5 @@ func releaseWinInet(home string) error {
 			return errors.New("Windows未确认恢复原代理设置")
 		}
 	}
-	return os.Remove(name)
+	return os.Remove(filepath.Join(home, "wininet-lease.json"))
 }

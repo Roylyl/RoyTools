@@ -5,7 +5,11 @@ const os=require('node:os');
 const path=require('node:path');
 const http=require('node:http');
 const {once}=require('node:events');
-const {ProxyCore}=require('../src/proxy-rpc.cjs');
+const {ProxyCore,executable}=require('../src/proxy-rpc.cjs');
+const {seedGeoData}=require('../src/proxy-geodata.cjs');
+class LocalCore extends ProxyCore {
+ constructor(home,exit){super(home,exit,process.env.ROYTOOLS_TEST_CORE||executable);}
+}
 const {rulesStore}=require('../src/proxy-rules.cjs');
 const {createProxy}=require('../src/proxy.cjs');
 const {createHash}=require('node:crypto');
@@ -44,16 +48,21 @@ test('纯本地双出口区分分流、服务商选择、音乐专属入站、�
  const hosts=[...new Set(Object.values(cases).flat().map(([host])=>host))];
  const profile='proxies:\n  - {name: A, type: http, server: 127.0.0.1, port: '+portA+'}\n  - {name: B, type: http, server: 127.0.0.1, port: '+portB+'}\nproxy-groups:\n  - {name: Exit, type: select, proxies: [A,B]}\nrules:\n  - DOMAIN-SUFFIX,music.example.test,Exit\n  - DOMAIN,mi.com,Exit\n  - MATCH,DIRECT\nhosts:\n'+hosts.map(h=>'  '+h+': 127.0.0.1').join('\n')+'\n';
  const rules=rulesStore(home);
- for(const [mode,requests] of Object.entries(cases)){
-  const core=new ProxyCore(home);
-  try{
-   const p=await core.call('start',{takeover:'fixture',profile:{subscriptionYAML:profile,mode,selectedGroup:'Exit',groupSelections:{Exit:'B'},...rules.policy(mode)}});
-   for(const [host,expected,musicInbound] of requests)
-     assert.equal(await request(musicInbound?p.musicProxy:p,host,dest),expected,mode+' '+host+' music='+!!musicInbound);
-   if(mode==='default'){await core.call('select',{group:'Exit',node:'A'});assert.equal(await request(p,'music.example.test',dest),'A');}
+ await seedGeoData(home);
+ const core=new LocalCore(home);
+ try{
+   let port;
+   for(const [mode,requests] of [...Object.entries(cases),['default',cases.default]]){
+     const p=await core.call(port?'set-routing':'start',{takeover:'fixture',profile:{subscriptionYAML:profile,mode,selectedGroup:'Exit',groupSelections:{Exit:'B'},...rules.policy(mode)}});
+     port??=p.port;
+     assert.equal(p.port,port);
+     for(const [host,expected,musicInbound] of requests)
+       assert.equal(await request(musicInbound?p.musicProxy:p,host,dest),expected,mode+' '+host+' music='+!!musicInbound);
+   }
+   await core.call('select',{group:'Exit',node:'A'});
+   assert.equal(await request({port},'music.example.test',dest),'A');
    await core.call('stop');
-  }finally{await core.dispose();}
- }
+ }finally{await core.dispose();}
 });
 
 test('运行中更新仓库规则改变实际请求出口，保留订阅选择且仅重载相关档位',async t=>{
@@ -80,7 +89,7 @@ test('运行中更新仓库规则改变实际请求出口，保留订阅选择�
  ];
  for(const [mode,host,before,after] of cases){
    const home=fs.mkdtempSync(path.join(os.tmpdir(),'roytools-reload-'));
-   const proxy=createProxy({userData:home,fetchImpl:async url=>new Response(new URL(url).pathname.endsWith('routing-version.json')?JSON.stringify(manifest):body)});
+   const proxy=createProxy({userData:home,Core:LocalCore,runCore:async()=>({stdout:''}),fetchImpl:async url=>new Response(new URL(url).pathname.endsWith('routing-version.json')?JSON.stringify(manifest):body)});
    try {
      const file=path.join(home,'profile.yaml');fs.writeFileSync(file,profile);
      await proxy.invoke('importFile',{path:file});
@@ -96,7 +105,7 @@ test('运行中更新仓库规则改变实际请求出口，保留订阅选择�
      assert.equal(updated.ruleVersion,version);
      assert.equal(updated.groups.find(g=>g.name==='Exit').current,'B');
      assert.equal(await receive(),after,mode+' 更新后');
-     if(['default','global','direct'].includes(mode))assert.equal(starts,previousStarts,mode+' 更新时保持连接');
+     assert.equal(starts,previousStarts,mode+' 更新时保持连接');
      if(mode==='music')assert.equal(await request(listener,host,direct.address().port),'DIRECT');
      assert.equal((await proxy.invoke('checkRules')).available,false);
    }finally{await proxy.stop();fs.rmSync(home,{recursive:true,force:true});}

@@ -3,6 +3,7 @@ package config
 import (
 	"io"
 	"os"
+	"sync"
 
 	"github.com/metacubex/mihomo/constant"
 )
@@ -18,6 +19,7 @@ const defaultPersistOverride = `{}`
 const defaultSessionOverride = `{}`
 
 var sessionOverride = defaultSessionOverride
+var sessionLock sync.RWMutex
 
 func overridePersistPath() string {
 	return constant.Path.Resolve("override.json")
@@ -38,6 +40,8 @@ func ReadOverride(slot OverrideSlot) string {
 
 		return string(buf)
 	case OverrideSlotSession:
+		sessionLock.RLock()
+		defer sessionLock.RUnlock()
 		return sessionOverride
 	}
 
@@ -54,6 +58,8 @@ func WriteOverride(slot OverrideSlot, content string) {
 
 		_, err = file.Write([]byte(content))
 	case OverrideSlotSession:
+		sessionLock.Lock()
+		defer sessionLock.Unlock()
 		sessionOverride = content
 	}
 }
@@ -63,6 +69,6 @@ func ClearOverride(slot OverrideSlot) {
 	case OverrideSlotPersist:
 		_ = os.Remove(overridePersistPath())
 	case OverrideSlotSession:
-		sessionOverride = defaultSessionOverride
+		WriteOverride(OverrideSlotSession, defaultSessionOverride)
 	}
 }

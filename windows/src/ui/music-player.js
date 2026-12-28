@@ -214,7 +214,7 @@ class RoyMusicPlayer {
     this.audio.addEventListener("timeupdate", () => {
       this.callbacks.progress();
       if (Date.now() - this.lastSave > 5000) this.save();
-      if (Date.now() - this.lastMediaUpdate > 1000) this.publish();
+      if (Date.now() - this.lastMediaUpdate > 250) this.publish();
     });
     this.audio.addEventListener("ended", () => this.step(1, true));
     this.audio.addEventListener("error", () => {

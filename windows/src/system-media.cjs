@@ -3,8 +3,8 @@ const {spawn} = require('node:child_process');
 const {createInterface} = require('node:readline');
 
 class SystemMedia {
- constructor(executable, onCommand, onError, {spawnImpl = spawn, restartDelays = [1000, 3000, 10000]} = {}) {
-  Object.assign(this, {executable, onCommand, onError, spawnImpl, restartDelays});
+ constructor(executable, onCommand, onError, {onSpeed = ()=>{}, spawnImpl = spawn, restartDelays = [1000, 3000, 10000]} = {}) {
+  Object.assign(this, {executable, onCommand, onError, onSpeed, spawnImpl, restartDelays});
   this.ready = false;
   this.restarts = 0;
   this.snapshot = null;
@@ -25,6 +25,7 @@ class SystemMedia {
    try { message = JSON.parse(line); } catch { return; }
    if (!message || typeof message !== 'object') return;
    if (message.type === 'ready') { this.ready = true; this.flush(); }
+   else if (message.type === 'speed') this.onSpeed(message);
    else if (message.type === 'command') this.onCommand(message);
    else if (message.type === 'error') this.onError(message.reason);
   });
@@ -36,6 +37,7 @@ class SystemMedia {
    this.ready = false;
    this.reader.close();
    if (this.closing) return;
+   this.onSpeed(null);
    this.onError(reason);
    if (this.restarts < this.restartDelays.length) {
     this.restartTimer = setTimeout(() => { this.restartTimer = null; this.start(); }, this.restartDelays[this.restarts++]);

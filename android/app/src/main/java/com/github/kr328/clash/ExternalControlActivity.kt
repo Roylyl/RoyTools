@@ -7,7 +7,7 @@ import android.widget.Toast
 import com.github.kr328.clash.common.constants.Intents
 import com.github.kr328.clash.common.util.intent
 import com.github.kr328.clash.common.util.setUUID
-import com.github.kr328.clash.design.ui.ToastDuration
+import com.github.kr328.clash.core.model.SubscriptionInput
 import com.github.kr328.clash.remote.StatusClient
 import com.github.kr328.clash.service.StatusProvider
 import com.github.kr328.clash.service.model.Profile
@@ -15,9 +15,12 @@ import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withProfile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
-import java.util.*
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
 import com.github.kr328.clash.design.R
 
 class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
@@ -29,27 +32,33 @@ class ExternalControlActivity : Activity(), CoroutineScope by MainScope() {
         when(intent.action) {
             Intent.ACTION_VIEW -> {
                 val uri = intent.data ?: return finish()
-                val url = uri.getQueryParameter("url") ?: return finish()
-
                 launch {
-                    val uuid = withProfile {
-                        val type = when (uri.getQueryParameter("type")?.lowercase(Locale.getDefault())) {
-                            "url" -> Profile.Type.Url
-                            "file" -> Profile.Type.File
-                            else -> Profile.Type.Url
+                    try {
+                        val (item, minutes) = withContext(Dispatchers.Default) {
+                            SubscriptionInput.external(uri.toString())
                         }
-                        val name = uri.getQueryParameter("name") ?: getString(R.string.new_profile)
-
-                        val parsedInterval = uri.getQueryParameter("update-interval")?.toLongOrNull() ?: 0L
-                        val updateInterval = if (parsedInterval > 0) parsedInterval.coerceAtLeast(15L) else 0L
-                        val intervalMs = java.util.concurrent.TimeUnit.MINUTES.toMillis(updateInterval)
-
-                        create(type, name).also {
-                            patch(it, name, url, intervalMs, null)
+                        val address = requireNotNull(item.url)
+                        val interval = if (minutes > 0)
+                            TimeUnit.MINUTES.toMillis(minutes.coerceAtLeast(15L)) else 0L
+                        val uuid = withProfile {
+                            val draft = create(Profile.Type.Url, item.name, address)
+                            try {
+                                if (interval > 0) patch(draft, item.name, address, interval, null)
+                                draft
+                            } catch (e: Exception) {
+                                runCatching { release(draft) }
+                                throw e
+                            }
                         }
+                        // An external intent may prepare a draft, never activate or fetch it without confirmation.
+                        startActivity(PropertiesActivity::class.intent.setUUID(uuid))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        Toast.makeText(this@ExternalControlActivity, R.string.proxy_profiles_import_error, Toast.LENGTH_LONG).show()
+                    } finally {
+                        finish()
                     }
-                    startActivity(PropertiesActivity::class.intent.setUUID(uuid))
-                    finish()
                 }
                 return
             }

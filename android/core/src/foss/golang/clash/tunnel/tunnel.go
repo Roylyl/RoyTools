@@ -47,7 +47,7 @@ var (
 	subRules      map[string][]C.Rule
 	proxies       = make(map[string]C.Proxy)
 	providers     map[string]P.ProxyProvider
-	ruleProviders map[string]P.RuleProvider
+	ruleProviders = atomic.NewTypedValue[map[string]P.RuleProvider](nil)
 	configMux     sync.RWMutex
 
 	royToolsProxyRules   []C.Rule
@@ -61,7 +61,7 @@ var (
 	udpInOnce sync.Once
 
 	// Outbound Rule
-	mode = Rule
+	mode = atomic.NewInt32Enum(Rule)
 
 	// default timeout for UDP session
 	udpTimeout = 60 * time.Second
@@ -129,7 +129,7 @@ func (t tunnel) Providers() map[string]P.ProxyProvider {
 }
 
 func (t tunnel) RuleProviders() map[string]P.RuleProvider {
-	return ruleProviders
+	return ruleProviders.Load()
 }
 
 func (t tunnel) RuleUpdateCallback() *utils.Callback[P.RuleProvider] {
@@ -210,7 +210,7 @@ func Listeners() map[string]C.InboundListener {
 func UpdateRules(newRules []C.Rule, newSubRule map[string][]C.Rule, rp map[string]P.RuleProvider, preset []C.Rule, fallback string, forceGlobal bool) {
 	configMux.Lock()
 	rules = newRules
-	ruleProviders = rp
+	ruleProviders.Store(rp)
 	subRules = newSubRule
 	royToolsProxyRules = preset
 	royToolsFallbackName = fallback
@@ -230,7 +230,7 @@ func Providers() map[string]P.ProxyProvider {
 
 // RuleProviders return all loaded rule providers
 func RuleProviders() map[string]P.RuleProvider {
-	return ruleProviders
+	return ruleProviders.Load()
 }
 
 // UpdateProxies handle update proxies
@@ -256,12 +256,12 @@ func UpdateSniffer(dispatcher *sniffer.Dispatcher) {
 
 // Mode return current mode
 func Mode() TunnelMode {
-	return mode
+	return mode.Load()
 }
 
 // SetMode change the mode of tunnel
 func SetMode(m TunnelMode) {
-	mode = m
+	mode.Store(m)
 }
 
 func FindProcessMode() process.FindProcessMode {
@@ -397,6 +397,10 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
 		},
 	}
 
+	// Keep mode, process lookup and preset rules on the same revision for
+	// this decision. Existing TCP trackers and UDP sessions are untouched.
+	configMux.RLock()
+	defer configMux.RUnlock()
 	switch FindProcessMode() {
 	case process.FindProcessAlways:
 		helper.FindProcess()
@@ -405,20 +409,18 @@ func resolveMetadata(metadata *C.Metadata) (proxy C.Proxy, rule C.Rule, err erro
 		helper.FindProcess = nil
 	}
 
-	switch mode {
+	switch mode.Load() {
 	case Direct:
 		proxy = proxies["DIRECT"]
 	case Global:
-		configMux.RLock()
 		if royToolsForceGlobal {
 			proxy = royToolsFallbackProxy(metadata)
 		} else {
 			proxy = proxies["GLOBAL"]
 		}
-		configMux.RUnlock()
 	// Rule
 	default:
-		proxy, rule, err = match(metadata, helper)
+		proxy, rule, err = matchLocked(metadata, helper)
 	}
 	return
 }
@@ -655,19 +657,16 @@ func logMetadata(metadata *C.Metadata, rule C.Rule, remoteConn C.Connection) {
 		} else {
 			log.Infoln("[%s] %s --> %s match %s using %s", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.RemoteAddress(), rule.RuleType().String(), remoteConn.Chains().String())
 		}
-	case mode == Global:
+	case Mode() == Global:
 		log.Infoln("[%s] %s --> %s using GLOBAL", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.RemoteAddress())
-	case mode == Direct:
+	case Mode() == Direct:
 		log.Infoln("[%s] %s --> %s using DIRECT", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.RemoteAddress())
 	default:
 		log.Infoln("[%s] %s --> %s doesn't match any rule using %s", strings.ToUpper(metadata.NetWork.String()), metadata.SourceDetail(), metadata.RemoteAddress(), remoteConn.Chains().String())
 	}
 }
 
-func match(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
-	configMux.RLock()
-	defer configMux.RUnlock()
-
+func matchLocked(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
 	var presetRule C.Rule
 	if len(royToolsProxyRules) > 0 {
 		for _, rule := range royToolsProxyRules {

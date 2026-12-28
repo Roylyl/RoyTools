@@ -63,7 +63,15 @@ class TunService : VpnService(), CoroutineScope by CoroutineScope(Dispatchers.De
                     }
                     network.onEvent { n ->
                         if (Build.VERSION.SDK_INT in 22..28) @TargetApi(22) {
-                            setUnderlyingNetworks(n?.let { arrayOf(it) })
+                            // A handoff can invalidate a Network between its callback and this
+                            // call. Leave the VPN descriptor open and follow Android's default.
+                            try {
+                                if (!setUnderlyingNetworks(n?.let { arrayOf(it) }) && n != null)
+                                    setUnderlyingNetworks(null)
+                            } catch (_: RuntimeException) {
+                                runCatching { setUnderlyingNetworks(null) }
+                                Log.w("底层网络已变化，等待新的网络回调")
+                            }
                         }
 
                         false

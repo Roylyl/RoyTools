@@ -30,6 +30,7 @@ class ForwardPanel(private val activity: android.app.Activity) {
     private var navigationGeneration = 0L
     var isSecondary = false; private set
     var onNavigationChanged: ((Boolean) -> Unit)? = null
+    fun restoreSettings() = show(true)
     fun goHome() { if (isSecondary) show(false) else (home as? ScrollView)?.scrollTo(0, 0) }
     private fun show(settings: Boolean) {
         if (isSecondary == settings) return
